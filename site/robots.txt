@@ -1,4 +1,0 @@
-User-agent: *
-Allow: /
-
-Sitemap: https://siamakenna.github.io/perturb-LM/sitemap.xml

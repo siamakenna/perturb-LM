@@ -1,0 +1,23 @@
+{
+  "version": "strict_extensions_matrix_v1",
+  "description": "Real CPJUMP1 run of the strict extensions: three frozen encoders, held-out plates and held-out genes, five seeds, nested tuning, 200,000-draw bootstrap with query and treatment-cluster units. Model paths are expanded from environment variables at load time.",
+  "encoders": [
+    {"name": "biomedbert", "hf_cache_dir": "$PLM_CACHE/huggingface"},
+    {"name": "medcpt", "model_path": "$PLM_CACHE/models/medcpt"},
+    {"name": "biolord", "model_path": "$PLM_CACHE/models/biolord-2023"}
+  ],
+  "splits": ["held_out_plate", "held_out_gene"],
+  "seeds": [0, 1, 2, 3, 4],
+  "retrieval_filter": "exclude_same_plate_and_well",
+  "methods": null,
+  "bootstrap_samples": 200000,
+  "bootstrap_units": ["query", "treatment_cluster"],
+  "tune": true,
+  "tuning_folds": 3,
+  "tuning_grids": null,
+  "gene_gain": 0.5,
+  "ndcg_k": 10,
+  "threads": null,
+  "scoring_backend": "auto",
+  "bootstrap_backend": "auto"
+}

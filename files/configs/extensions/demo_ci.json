@@ -1,0 +1,74 @@
+{
+  "version": "strict_extensions_matrix_v1",
+  "description": "SYNTHETIC CI smoke: one seed, small grids. Headline numbers are compared with tests/golden/demo_ci_headline.csv.",
+  "encoders": [
+    {
+      "name": "fake"
+    }
+  ],
+  "splits": [
+    "held_out_plate",
+    "held_out_gene"
+  ],
+  "seeds": [
+    0
+  ],
+  "retrieval_filter": "exclude_same_plate_and_well",
+  "methods": null,
+  "bootstrap_samples": 2000,
+  "bootstrap_units": [
+    "query"
+  ],
+  "tune": true,
+  "tuning_folds": 3,
+  "tuning_grids": {
+    "pls": {
+      "n_components": [
+        4,
+        8
+      ]
+    },
+    "cca": {
+      "n_components": [
+        2
+      ]
+    },
+    "contrastive": {
+      "epochs": [
+        50
+      ],
+      "learning_rate": [
+        0.05
+      ],
+      "temperature": [
+        0.1
+      ],
+      "hidden_dim": [
+        16
+      ]
+    },
+    "gbm": {
+      "learning_rate": [
+        0.1
+      ],
+      "max_iter": [
+        30
+      ],
+      "max_leaf_nodes": [
+        7
+      ],
+      "components": [
+        4
+      ]
+    }
+  },
+  "gene_gain": 0.5,
+  "ndcg_k": 10,
+  "tracking": {
+    "backend": "local",
+    "root": "outputs/ci_tracking",
+    "experiment": "demo_ci"
+  },
+  "report": true,
+  "watermark": "SYNTHETIC DEMO"
+}

@@ -1,0 +1,24 @@
+{
+  "version": "strict_extensions_matrix_v1",
+  "description": "SYNTHETIC demo of the full pipeline (matrix, tracking, report, plots) on the CPJUMP1-shaped demo world in perturb_lm.demo. Not a scientific result.",
+  "encoders": [{"name": "fake"}],
+  "splits": ["held_out_plate", "held_out_gene"],
+  "seeds": [0, 1, 2],
+  "retrieval_filter": "exclude_same_plate_and_well",
+  "methods": null,
+  "bootstrap_samples": 20000,
+  "bootstrap_units": ["query", "treatment_cluster"],
+  "tune": true,
+  "tuning_folds": 3,
+  "tuning_grids": {
+    "pls": {"n_components": [2, 4, 8, 16]},
+    "cca": {"n_components": [2, 4]},
+    "contrastive": {"epochs": [100, 300], "learning_rate": [0.01, 0.05], "temperature": [0.1], "hidden_dim": [32]},
+    "gbm": {"learning_rate": [0.1], "max_iter": [100], "max_leaf_nodes": [15], "components": [8]}
+  },
+  "gene_gain": 0.5,
+  "ndcg_k": 10,
+  "tracking": {"backend": "local", "root": "outputs/tracking", "experiment": "demo_synthetic"},
+  "report": true,
+  "watermark": "SYNTHETIC DEMO"
+}

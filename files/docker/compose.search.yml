@@ -1,0 +1,18 @@
+# Local search service: docker compose -f docker/compose.search.yml up --build
+# Builds a demo index first if ./outputs/demo_search_index does not exist:
+#   python scripts/run_demo_pipeline.py
+services:
+  search:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+      target: search
+    ports:
+      - "8000:8000"
+    environment:
+      PERTURB_LM_API_KEY: ${PERTURB_LM_API_KEY:-}
+      PERTURB_LM_ENCODER: ${PERTURB_LM_ENCODER:-demo}
+    volumes:
+      - ../outputs/demo_search_index:/index:ro
+      - ../outputs/search_logs:/logs
+    command: ["--host", "0.0.0.0", "--port", "8000", "--log", "/logs/queries.jsonl"]
