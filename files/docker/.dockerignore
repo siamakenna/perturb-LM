@@ -1,0 +1,11 @@
+.git
+.venv
+outputs
+results
+models
+data
+**/__pycache__
+**/*.pyc
+src/perturb_lm/fastpath/_native
+apps/web/node_modules
+plots/**/*.png

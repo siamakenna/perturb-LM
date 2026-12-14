@@ -1,0 +1,178 @@
+name: Strict extensions
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  schedule:
+    - cron: "17 6 * * *"   # nightly synthetic smoke + regression
+  workflow_dispatch:
+
+jobs:
+  lint:
+    name: Lint new modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install "ruff>=0.6"
+      - run: >
+          ruff check src/perturb_lm/modeling/phase3c_extensions.py
+          src/perturb_lm/modeling/phase3c_tuning.py src/perturb_lm/modeling/phase3c_matrix.py
+          src/perturb_lm/modeling/bayesian_projection.py src/perturb_lm/fastpath
+          src/perturb_lm/ops src/perturb_lm/search src/perturb_lm/viz src/perturb_lm/demo.py
+          scripts/run_phase3c_extended_alignment.py scripts/run_phase3c_extensions_matrix.py
+          scripts/build_fast_kernels.py scripts/run_demo_pipeline.py scripts/serve_search.py
+          prototype/query_explorer.py
+
+  locks-fresh:
+    name: Lock files match pyproject.toml
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install "uv==0.11.32"
+      - run: bash scripts/update_locks.sh
+      - name: Fail if regenerating the locks changed them
+        run: git diff --exit-code requirements/lock/
+
+  tests:
+    name: Tests (Python ${{ matrix.python-version }}, ${{ matrix.backend }} backend)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+        backend: ["numpy", "cpp"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: "pip"
+      - name: Install from the lock file (3.11) or pyproject (others)
+        run: |
+          python -m pip install "uv==0.11.32"
+          if [ "${{ matrix.python-version }}" = "3.11" ]; then
+            uv pip install --system --require-hashes -r requirements/lock/pipeline-cpu.txt
+          else
+            uv pip install --system -e ".[dev,viz,serve]"
+          fi
+          uv pip install --system --no-deps -e .
+      - name: Build C++ kernels
+        if: matrix.backend == 'cpp'
+        run: python scripts/build_fast_kernels.py
+      - name: Frozen Benchmark V2 files unchanged
+        run: python -m pytest -q tests/test_benchmark_v2_review.py tests/test_benchmark_v2.py
+      - name: Extension tests
+        run: >
+          python -m pytest -q tests/test_phase3c_extensions.py tests/test_phase3c_matrix.py
+          tests/test_fastpath.py tests/test_bayesian_projection.py tests/test_ops.py
+          tests/test_search.py tests/test_phase3c_alignment.py
+
+  sanitizers:
+    name: C++ kernels under AddressSanitizer and UndefinedBehaviorSanitizer
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e ".[dev]"
+      - name: Build instrumented library
+        run: |
+          g++ -O1 -g -std=c++17 -fPIC -shared -pthread -fsanitize=address,undefined \
+            -fno-omit-frame-pointer cpp/perturb_fast.cpp \
+            -o src/perturb_lm/fastpath/_native/libperturb_fast.so
+      - name: Run kernel tests with sanitizers preloaded
+        env:
+          ASAN_OPTIONS: detect_leaks=0:halt_on_error=1
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          export LD_PRELOAD="$(g++ -print-file-name=libasan.so) $(g++ -print-file-name=libubsan.so)"
+          python -m pytest -q tests/test_fastpath.py
+
+  native-library:
+    name: Native library (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e ".[dev]"
+      - run: python scripts/build_fast_kernels.py --compiler "${CXX:-c++}"
+      - run: python -m pytest -q tests/test_fastpath.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: perturb-fast-${{ matrix.os }}
+          path: src/perturb_lm/fastpath/_native/
+
+  demo-pipeline:
+    name: Synthetic end-to-end pipeline and numeric regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          python -m pip install "uv==0.11.32"
+          uv pip install --system --require-hashes -r requirements/lock/pipeline-cpu.txt
+          uv pip install --system --no-deps -e .
+          python scripts/build_fast_kernels.py
+      - name: Run matrix, tracking, report, plots, and search index on synthetic data
+        run: python scripts/run_demo_pipeline.py --config configs/extensions/demo_ci.json --out outputs/ci_demo
+      - name: Compare headline numbers with the committed golden file
+        run: python scripts/check_golden.py outputs/ci_demo tests/golden/demo_ci_headline.csv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: validation-report-synthetic
+          path: |
+            outputs/ci_demo/validation_report.html
+            outputs/ci_demo/plots/
+
+  container:
+    name: Build container images (no push)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    if: github.event_name != 'schedule'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: pipeline-cpu
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: pipeline-cpu
+          push: false
+          tags: perturb-lm:pipeline-cpu-${{ github.sha }}
+      - name: search
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile
+          target: search
+          push: false
+          tags: perturb-lm:search-${{ github.sha }}

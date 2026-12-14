@@ -1,0 +1,24 @@
+# Apptainer definition for Biowulf (Docker is not available on the cluster).
+# Preferred: build the Docker image in CI, push it, then on Biowulf:
+#   apptainer pull perturb-lm-gpu.sif docker://ghcr.io/<org>/perturb-lm:pipeline-gpu-<git-sha>
+# Alternative: build this definition from an existing Docker image tag.
+#   apptainer build perturb-lm-gpu.sif docker/perturb-lm.def
+# Run (GPU, with data and caches bound in):
+#   apptainer run --nv -B "$PLM_DATA,$PLM_CACHE,$PLM_RESULTS" perturb-lm-gpu.sif run \
+#     --config /opt/perturb-lm/configs/extensions/strict_extensions_v1.json \
+#     --data-root "$PLM_DATA/2020_11_04_CPJUMP1" --out "$PLM_RESULTS/extensions_v1" --device cuda
+Bootstrap: docker
+From: ghcr.io/REPLACE_ORG/perturb-lm:pipeline-gpu-latest
+
+%environment
+    export HF_HUB_OFFLINE=1
+    export TRANSFORMERS_OFFLINE=1
+    export PYTHONUNBUFFERED=1
+
+%runscript
+    cd /opt/perturb-lm
+    exec python scripts/run_phase3c_extensions_matrix.py "$@"
+
+%labels
+    org.opencontainers.image.title perturb-lm pipeline (GPU)
+    org.opencontainers.image.source https://github.com/siamakenna/perturb-LM

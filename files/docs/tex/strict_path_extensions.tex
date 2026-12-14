@@ -1,0 +1,1685 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{bm}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{xurl}
+\usepackage{graphicx}
+\usepackage{float}
+\graphicspath{{../../plots/}}
+% Include a generated figure if present (figures are regenerated, not committed).
+\newcommand{\plotfig}[3]{%
+  \begin{figure}[H]\centering
+  \IfFileExists{../../plots/#1}{\includegraphics[width=#2\textwidth]{#1}}%
+  {\fbox{\parbox{0.8\textwidth}{\centering\small Figure not generated yet. Run
+  \texttt{python scripts/run\_demo\_pipeline.py --plots-dir plots}.}}}
+  \caption{#3}\end{figure}}
+\usepackage[hidelinks]{hyperref}
+\newcommand{\fpath}[1]{{\ttfamily\path{#1}}}
+
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}{Lemma}
+\theoremstyle{remark}
+\newtheorem{remark}{Remark}
+
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\1}{\mathbf{1}}
+\newcommand{\tr}{\operatorname{tr}}
+\newcommand{\vect}{\operatorname{vec}}
+\newcommand{\diag}{\operatorname{diag}}
+\newcommand{\cosim}{\operatorname{cos}}
+\newcommand{\MN}{\mathcal{MN}}
+\newcommand{\IW}{\mathcal{IW}}
+\newcommand{\code}[1]{\texttt{#1}}
+% Allow line breaks after underscores and slashes inside code and paths.
+\let\origunderscore\_
+\renewcommand{\_}{\origunderscore\allowbreak}
+\setlength{\emergencystretch}{3em}
+
+\title{Perturb-LM strict-path extensions:\\ methods, notation, and rationale}
+\author{Proposed changes, December 2026 (synthetic tests only)}
+\date{}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This note documents every change made to the Perturb-LM strict Phase~3C
+text-to-morphology benchmark in this proposal. It covers the mathematics
+behind each change and the reason for each choice. The changes add
+(i)~two morphology-only reference modes built from training centroids;
+(ii)~a conjugate Normal--Inverse-Wishart projection whose prior tightness is
+chosen by marginal likelihood, in the style of Bayesian vector
+autoregressions; (iii)~partial least squares, canonical correlation,
+contrastive, and gradient-boosted projections run under the same strict
+rules; (iv)~a held-out-gene split; (v)~a bootstrap with $1{,}000\times$ more
+draws and an optional treatment-cluster scheme; (vi)~optional C++
+kernels with NumPy twins for scoring and resampling; (vii)~nested, grouped
+hyperparameter tuning that never sees test data; (viii)~graded relevance with
+nDCG, so near-misses on the right gene earn partial credit; (ix)~a full
+uncertainty statement combining bootstrap, cluster, seed, and multiplicity
+adjustments; and (x)~a run matrix with preflight checks, embedding caching,
+and a Slurm script, so that a real Biowulf run needs only data access and one
+job submission. Section~\ref{sec:runbook} is the step-by-step guide. Part~II
+records the agreed product direction and the production layer (tracking, versioning,
+locks, containers, CI, validation reports, a search prototype, figures, and an
+interactive explorer). Section~\ref{sec:record} summarizes every round of work and
+Section~\ref{sec:next} lists the next steps. No result
+in this note comes from the CPJUMP1 data. All numbers must be produced on the
+frozen 1{,}079/180 strict contract before anything is reported.
+\end{abstract}
+
+\tableofcontents
+
+%======================================================================
+\section{Summary of changes}
+%======================================================================
+
+\paragraph{Frozen files are untouched.}
+\fpath{src/perturb_lm/modeling/phase3c.py} and
+\fpath{scripts/run_phase3c_alignment.py} are protected by SHA-256 checksums in
+\fpath{tests/fixtures/benchmark_v2/frozen_reference.json}. Editing them would
+invalidate the Benchmark~V2 provenance chain. Every change therefore lives in
+new files. The new runner imports the frozen building blocks and calls them in
+the same order. A test checks that the five historical modes produce identical
+per-query results, so the published numbers stay reproducible.
+
+{\small
+\setlength{\tabcolsep}{8pt}
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.43\textwidth}>{\raggedright\arraybackslash}p{0.49\textwidth}}
+\toprule
+\textbf{File (repository path)} & \textbf{Purpose} \\
+\midrule
+\endhead
+\fpath{src/perturb_lm/modeling/phase3c_extensions.py} & Extended strict runner, held-out-gene split, centroid modes, gradient-boosted projection, extended summary. \\ \addlinespace[3pt]
+\fpath{src/perturb_lm/modeling/bayesian_projection.py} & Conjugate Normal--Inverse-Wishart projection; evidence (marginal likelihood) in closed form. NumPy and \code{math} only. \\ \addlinespace[3pt]
+\fpath{src/perturb_lm/fastpath/__init__.py}, \fpath{api.py}, \fpath{reference.py}, \fpath{native.py} & Backend selection; NumPy reference kernels; \code{ctypes} loader for the C++ library. \\ \addlinespace[3pt]
+\fpath{cpp/perturb_fast.cpp} & C++17 scoring and bootstrap kernels with a plain C interface. \\ \addlinespace[3pt]
+\fpath{scripts/run_phase3c_extended_alignment.py} & Command-line runner for the extended benchmark. \\ \addlinespace[3pt]
+\fpath{scripts/build_fast_kernels.py} & Compiles the optional C++ library. \\ \addlinespace[3pt]
+\fpath{tests/test_bayesian_projection.py} & Evidence identity checks, ridge equivalence, hyperprior. \\ \addlinespace[3pt]
+\fpath{tests/test_phase3c_extensions.py} & Gene split, centroids, frozen-equality, boosting, bootstrap. \\ \addlinespace[3pt]
+\fpath{tests/test_fastpath.py} & C++ and NumPy kernels equal the frozen scorer, ties included; RNG properties. \\ \addlinespace[3pt]
+\fpath{docs/STRICT_PATH_EXTENSIONS_2026-12.md} & User-facing description. \\ \addlinespace[3pt]
+\fpath{docs/FOLLOW_UP_PROPOSALS_2026-12.md} & Ideas not implemented (descriptions, coverage, clustering, C++). \\ \addlinespace[3pt]
+\fpath{docs/tex/strict_path_extensions.tex} & This document. \\ \addlinespace[3pt]
+\fpath{src/perturb_lm/modeling/phase3c_tuning.py} & Shared fit/predict for every bridge; nested grouped hyperparameter tuning; tuning grids. \\ \addlinespace[3pt]
+\fpath{src/perturb_lm/modeling/phase3c_matrix.py} & Run matrix (encoders $\times$ splits $\times$ seeds), embedding cache, resumable cells, Rubin's-rules aggregation, report. \\ \addlinespace[3pt]
+\fpath{scripts/run_phase3c_extensions_matrix.py} & \code{preflight} and \code{run} commands for the matrix. \\ \addlinespace[3pt]
+\fpath{configs/extensions/strict_extensions_v1.json} & The real-run configuration (three encoders, two splits, five seeds). \\ \addlinespace[3pt]
+\fpath{configs/extensions/smoke_fake_encoder.json} & Fast end-to-end check on real files with no GPU or model weights. \\ \addlinespace[3pt]
+\fpath{slurm/extensions/run_extensions_matrix.sbatch} & Biowulf job: build kernels, preflight, run, aggregate. \\ \addlinespace[3pt]
+\fpath{tests/test_phase3c_matrix.py} & Config loading, resume, cache identity, Rubin's rules. \\ \addlinespace[3pt]
+\fpath{CHANGELOG.md}, \fpath{.gitignore} & Changelog entry; ignore rule for the compiled library. \\ \addlinespace[3pt]
+\bottomrule
+\end{longtable}}
+
+%======================================================================
+\section{Notation}\label{sec:notation}
+%======================================================================
+
+Bold upper case denotes matrices, bold lower case denotes column vectors, and
+plain italic denotes scalars. A prime ($'$) denotes transpose. All
+training-dependent quantities are computed on the training partition only.
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.22\textwidth}>{\raggedright\arraybackslash}p{0.72\textwidth}}
+\toprule
+\textbf{Symbol} & \textbf{Meaning} \\
+\midrule
+\endhead
+\multicolumn{2}{l}{\emph{Indices and sets}} \\
+$i$ & Index of a training profile (one well-level morphology profile), $i=1,\dots,n$. \\
+$q$ & Index of a query. Each held-out (test) profile generates one query, $q=1,\dots,Q$. \\
+$c$ & Index of a candidate profile in the test gallery, $c=1,\dots,C$. \\
+$j$ & Index of a text-embedding dimension, $j=1,\dots,k$. \\
+$\ell$ & Index of a morphology feature, $\ell=1,\dots,m$. \\
+$r$ & Index of a latent component (PLS, CCA, or principal component), $r=1,\dots,R$. \\
+$a$ & Index of a treatment in a ranked list for one query. \\
+$b$ & Index of a bootstrap draw, $b=1,\dots,B$. \\
+$g$ & A gene symbol; $\kappa(g)$ is its case-folded, whitespace-stripped form. \\
+$t$ & A treatment label (one CRISPR guide, ORF, or compound condition). \\
+$t(i)$, $t(q)$, $t(c)$ & Treatment of profile $i$, the target treatment of query $q$, the treatment of candidate $c$. \\
+$\mathcal{D}_{\text{train}}, \mathcal{D}_{\text{test}}$ & Index sets of training and test profiles. \\
+$\mathcal{C}_q$ & Candidates kept for query $q$ after the retrieval filter. \\
+$\mathcal{T}_q$ & Distinct treatments among $\mathcal{C}_q$. \\
+$\mathcal{G}$, $\mathcal{G}_{\text{test}}$ & All annotated genes; the genes held out for testing. \\
+\addlinespace
+\multicolumn{2}{l}{\emph{Dimensions}} \\
+$n$ & Number of training profiles. \\
+$k$ & Text-embedding dimension (768 for BiomedBERT). \\
+$m$ & Number of morphology features kept after preprocessing (at most 904). \\
+$Q$, $C$ & Number of queries and candidates (both equal the number of test profiles). \\
+$T$ & Effective sample size in the marginal likelihood, $T=n-1$ (Section~\ref{sec:centering}). \\
+$R$ & Number of latent components kept. \\
+$B$ & Number of bootstrap draws ($B=200{,}000$ by default; the frozen runner uses 200). \\
+$L$ & Number of distinct treatment codes. \\
+\addlinespace
+\multicolumn{2}{l}{\emph{Data}} \\
+$\tau(t)$ & Permitted query text for treatment $t$ under \code{M0\_GENE\_AWARE\_V1}. It joins \code{Metadata\_gene}, \code{Metadata\_pert\_type}, and the two control fields. \\
+$\phi(\cdot)$ & Frozen text encoder (BiomedBERT, MedCPT, or BioLORD); $\phi:\text{text}\to\R^k$. \\
+$\bm{x}_i\in\R^k$ & Text embedding of training profile $i$: $\bm{x}_i=\phi(\tau(t(i)))$. Rows sharing a treatment share $\bm{x}_i$. \\
+$\bm{X}\in\R^{n\times k}$ & Training text matrix with rows $\bm{x}_i'$. \\
+$\bm{y}_i\in\R^m$ & Preprocessed morphology of profile $i$: median-imputed, then standardized with training means and standard deviations. \\
+$\bm{Y}\in\R^{n\times m}$ & Training morphology matrix with rows $\bm{y}_i'$. \\
+$\bar{\bm{x}},\bar{\bm{y}}$ & Training column means. \\
+$\tilde{\bm{X}},\tilde{\bm{Y}}$ & Centered training matrices: $\tilde{\bm{X}}=\bm{X}-\1\bar{\bm{x}}'$ and $\tilde{\bm{Y}}=\bm{Y}-\1\bar{\bm{y}}'$. \\
+$s_j^2$ & Sample variance of text dimension $j$ in $\tilde{\bm{X}}$. \\
+$\bm{S}$ & $\diag(s_1,\dots,s_k)$, the text scale matrix. \\
+$\bm{Z}$ & Scaled text matrix, $\bm{Z}=\tilde{\bm{X}}\bm{S}^{-1}$. \\
+$\hat\sigma_\ell^2$ & Sample variance of morphology feature $\ell$ in $\tilde{\bm{Y}}$. \\
+$\bm{v}_c\in\R^m$ & Preprocessed morphology of candidate $c$. \\
+$\bm{u}_q\in\R^k$ & Text embedding of query $q$. \\
+\addlinespace
+\multicolumn{2}{l}{\emph{Bayesian projection}} \\
+$\bm{B}\in\R^{k\times m}$ & Regression coefficients mapping text to morphology. \\
+$\bm{E}$ & Error matrix whose rows are i.i.d.\ $\mathcal{N}(\bm 0,\bm\Sigma)$. \\
+$\bm\Sigma\in\R^{m\times m}$ & Error covariance across morphology features. \\
+$\bm\Omega\in\R^{k\times k}$ & Prior row covariance of $\bm{B}$ (across text dimensions). \\
+$\lambda>0$ & Overall prior tightness (prior standard-deviation scale). Selected by marginal likelihood. \\
+$d$ & Inverse-Wishart degrees of freedom; $d=m+2$. \\
+$\bm\Psi$ & Inverse-Wishart scale matrix, $\bm\Psi=(d-m-1)\diag(\hat\sigma_1^2,\dots,\hat\sigma_m^2)$. \\
+$\MN(\bm M,\bm U,\bm V)$ & Matrix normal: $\vect(\cdot)\sim\mathcal{N}(\vect\bm M,\bm V\otimes\bm U)$ with row covariance $\bm U$ and column covariance $\bm V$. \\
+$\IW(\bm\Psi,d)$ & Inverse Wishart with density $\propto|\bm\Sigma|^{-(d+m+1)/2}\exp\{-\tfrac12\tr(\bm\Psi\bm\Sigma^{-1})\}$ and mean $\bm\Psi/(d-m-1)$. \\
+$\Gamma_m(\cdot)$ & Multivariate gamma function, $\Gamma_m(z)=\pi^{m(m-1)/4}\prod_{\iota=1}^{m}\Gamma\!\big(z+\tfrac{1-\iota}{2}\big)$, with product index $\iota$ and argument $z>(m-1)/2$. \\
+$e_j,\ \bm V_{\!e}$ & Eigenvalues and orthonormal eigenvectors of $\bm{Z}'\bm{Z}=\bm V_{\!e}\diag(e_1,\dots,e_k)\bm V_{\!e}'$. \\
+$\bm W$ & Rotated cross-moment, $\bm W=\bm V_{\!e}'\bm{Z}'\tilde{\bm{Y}}\in\R^{k\times m}$. \\
+$\hat{\bm B}$ & Posterior mean of $\bm B$. \\
+$\mathrm{df}(\lambda)$ & Effective degrees of freedom of the fit. \\
+$\alpha_\Gamma,\theta_\Gamma$ & Shape and scale of the optional Gamma hyperprior on $\lambda$. \\
+\addlinespace
+\multicolumn{2}{l}{\emph{Retrieval and evaluation}} \\
+$s_{qc}$ & Score of candidate $c$ for query $q$ (cosine similarity unless stated). \\
+$\cosim(\bm a,\bm b)$ & $\bm a'\bm b/(\|\bm a\|\,\|\bm b\|)$. \\
+$\bar s_{q,t}$ & Treatment-level score: $\max_{c\in\mathcal{C}_q,\,t(c)=t}s_{qc}$. \\
+$N_q^{+}$ & Number of positive candidate profiles: $|\{c\in\mathcal{C}_q:t(c)=t(q)\}|$. \\
+$\mathrm{AP}_q$ & Average precision of query $q$ over $\mathcal{T}_q$. \\
+$\rho_q$ & Stable rank of the target treatment for query $q$. \\
+$\mathrm{hit@}K_q$ & $\1\{\rho_q\le K\}$ for cut-off $K\in\{1,5,10\}$. \\
+$\mathcal{Q}_{\text{eval}}$ & Evaluable queries, $\{q:N_q^{+}>0\}$. \\
+$\mathcal{Q}_{a}$ & Queries that mode $a$ can score (all queries except centroid lookups with no training key). \\
+$\bm c_\kappa$ & Training centroid for lookup key $\kappa$. \\
+$\nu$ & Gradient-boosting learning rate (shrinkage). \\
+$M$ & Number of boosting iterations per component. \\
+$\lambda_2$ & $L_2$ penalty on boosted leaf values. \\
+$\tau_{\text{temp}}$ & Contrastive softmax temperature. \\
+$\eta$ & Gradient-descent learning rate for the contrastive network. \\
+\addlinespace
+\multicolumn{2}{l}{\emph{Further symbols used in individual sections}} \\
+$\psi(\cdot)$ & TF-IDF vectorizer (unigrams and bigrams), Section~\ref{sec:tfidf}. \\
+$\mu_\ell,\varsigma_\ell$ & Training mean and standard deviation of raw morphology feature $\ell$. \\
+$\kappa(\cdot)$ & Lookup key of a profile in the centroid modes: its treatment or its permitted text. Also the gene normalizer in Section~\ref{sec:gene}. \\
+$n_\kappa$ & Number of training profiles with key value $\kappa$. \\
+$U$ & Number of distinct training text vectors. \\
+$\bm b_0$ & Unpenalised intercept vector in $\R^m$. \\
+$\alpha$ & Fixed ridge penalty of the historical mode ($\alpha=1$). \\
+$\bm A$ & $\bm I_T+\tilde{\bm X}\bm\Omega\tilde{\bm X}'$, the row covariance of $\tilde{\bm Y}$ after integrating out $\bm B$. \\
+$\hat{\bm E}$ & Posterior-mean residuals $\tilde{\bm Y}-\tilde{\bm X}\hat{\bm B}$. \\
+$\Lambda$ & Grid of candidate $\lambda$ values (41 log-spaced points from $10^{-3}$ to $10$). \\
+$\mu_\Gamma,\sigma_\Gamma$ & Mode and standard deviation requested for the Gamma hyperprior on $\lambda$ (defaults $0.2$, $0.4$). \\
+$f_\Gamma$ & Gamma density with shape $\alpha_\Gamma$ and scale $\theta_\Gamma$. \\
+$\bm H,\ \bm Q_H$ & Centering matrix $\bm I_n-\1\1'/n$ and an orthonormal basis of its column space. \\
+$\bm w_r,\bm c_r$ & PLS/CCA weight vectors for component $r$ on the text and morphology sides. \\
+$\bm t_r$ & PLS/CCA text-side score vector for component $r$. \\
+$\bm p_r,\bm q_r$ & Text-side and morphology-side loadings used for deflation. \\
+$\bm W_R,\bm P_R,\bm Q_R$ & Matrices stacking $\bm w_r$, $\bm p_r$, $\bm q_r$ for $r\le R$. \\
+$\bm X_r,\bm Y_r$ & Deflated, standardized matrices after $r$ components. \\
+$f(\cdot)$ & Contrastive network mapping $\R^k\to\R^m$. \\
+$h$ & Hidden width of the contrastive network (default 32). \\
+$\bm W_1,\bm W_2,\bm b_1,\bm b_2$ & Network weights and biases. \\
+$\hat{\bm z}_i,\hat{\bm y}_a$ & Unit-normalized network output and training morphology. \\
+$\ell_{ia},p_{ia},\pi_{ia}$ & Contrastive logit, softmax probability, and target probability. \\
+$\mathcal L$ & Contrastive cross-entropy loss. \\
+$\bm U_y,\bm D_y,\bm V_y$ & SVD factors of $\tilde{\bm Y}$; $d_r$ is the $r$-th singular value. \\
+$\bm V_R$ & First $R$ right singular vectors of $\tilde{\bm Y}$. \\
+$\bm\Theta$ & Principal-component scores $\tilde{\bm Y}\bm V_R$ (targets for boosting). \\
+$F_r^{(\mu)}$ & Boosted model for component $r$ after $\mu$ iterations; $h_\mu$ is the tree added at iteration $\mu$. \\
+$\varrho_i$ & Boosting residual for profile $i$. \\
+$w_{\text{leaf}},n_{\text{leaf}}$ & Boosted leaf value and number of profiles in the leaf. \\
+$\zeta$ & Number of sibling treatments sharing a gene. \\
+$\mathcal M_q$ & A per-query metric (for example $\mathrm{AP}_q$). \\
+$N$ & Number of values entering one bootstrap (evaluable, scorable queries). \\
+$G$ & Number of treatment clusters in the cluster bootstrap; $\gamma$ indexes them. \\
+$S_\gamma,N_\gamma$ & Sum of the metric and number of queries in cluster $\gamma$. \\
+$\bar{\mathcal M}^{(b)}$ & Resampled mean in bootstrap draw $b$. \\
+$\xi_p,\hat\xi_p$ & True and estimated $p$-quantile of the bootstrap distribution; $f(\xi_p)$ is its density there. \\
+$\Delta_q$ & Paired per-query difference between a mode and a reference. \\
+$\text{first}(a)$ & Position of treatment $a$'s first candidate in the candidate order. \\
+\addlinespace
+\multicolumn{2}{l}{\emph{Tuning, graded relevance, and uncertainty}} \\
+$K_{\text{in}}$ & Number of inner tuning folds (default 3). \\
+$\mathcal F_1,\dots,\mathcal F_{K_{\text{in}}}$ & Inner folds: disjoint sets of training groups (plates, genes, \dots). \\
+$\vartheta$, $\Theta_{\text{grid}}$ & One hyperparameter configuration and the grid of candidates. \\
+$J(\vartheta)$ & Inner tuning objective: pooled mean AP over inner-validation queries. \\
+$\hat\vartheta$ & Selected configuration. \\
+$\mathrm{rel}_q(a)$ & Graded relevance of treatment $a$ for query $q$. \\
+$\omega_g$ & Gain for another treatment of the target's gene (\code{gene\_gain}, default $0.5$). \\
+$\pi_q(n)$ & Treatment at position $n$ of query $q$'s stable ranking. \\
+$\mathrm{DCG}_q@K$, $\mathrm{IDCG}_q@K$ & Discounted cumulative gain at cut-off $K$, and its ideal value. \\
+$\mathrm{nDCG}_q@K$ & $\mathrm{DCG}_q@K/\mathrm{IDCG}_q@K$. \\
+$\mathcal R_q$ & Treatments with $\mathrm{rel}_q(a)>0$ among $\mathcal T_q$. \\
+$S$ & Number of seeds (independent outer splits) in the run matrix. \\
+$\hat\theta_s$ & Point estimate from seed $s$. \\
+$W_s$, $\bar W$ & Within-seed (bootstrap) variance of $\hat\theta_s$, and its mean over seeds. \\
+$B_{\text{seed}}$ & Between-seed variance of $\hat\theta_s$. \\
+$V_{\text{tot}}$ & Rubin's-rules total variance. \\
+$p_{\text{boot}}$, $p_{\text{Holm}}$ & Bootstrap two-sided p-value and its Holm-adjusted value. \\
+$\mathcal H$ & A family of hypotheses adjusted together (same comparison and metric). \\
+\bottomrule
+\end{longtable}
+
+%======================================================================
+\section{The strict evaluation that every mode shares}\label{sec:eval}
+%======================================================================
+
+The following steps come from the frozen code. They are restated here because
+every new mode is scored through them unchanged.
+
+\paragraph{Preprocessing.} Morphology features are filtered for near-zero
+variance, median-imputed, and standardized. All of these statistics are fit on
+$\mathcal{D}_{\text{train}}$ only:
+\begin{equation}
+  y_{i\ell}=\frac{\text{raw}_{i\ell}-\mu_\ell}{\varsigma_\ell},
+  \qquad \mu_\ell,\varsigma_\ell \text{ from training rows}.
+\end{equation}
+Here $\mu_\ell$ and $\varsigma_\ell$ are the training mean and standard
+deviation of feature $\ell$. Fitting them on training rows only prevents test
+statistics from entering the model.
+
+\paragraph{Candidate filter.} For query $q$ under
+\code{exclude\_same\_plate\_and\_well}, the kept candidates are
+\begin{equation}
+  \mathcal{C}_q=\{c:\ \text{plate}(c)\neq\text{plate}(q)\ \text{and}\ \text{well}(c)\neq\text{well}(q)\}.
+\end{equation}
+This removes the easiest shortcut: matching a profile to its own plate or
+well neighbours through acquisition artefacts.
+
+\paragraph{Aggregation to treatments.} Scores are pooled to the treatment
+level by the maximum, $\bar s_{q,t}=\max_{c\in\mathcal{C}_q,\,t(c)=t}s_{qc}$.
+
+\paragraph{Average precision equals reciprocal rank here.}
+\begin{proposition}\label{prop:ap}
+Let exactly one treatment in $\mathcal{T}_q$ be relevant (the target
+$t^\star=t(q)$). Then the average precision computed by
+\code{sklearn.metrics.average\_precision\_score} over the treatment scores is
+\begin{equation}
+  \mathrm{AP}_q=\frac{1}{\big|\{a\in\mathcal{T}_q:\ \bar s_{q,a}\ge \bar s_{q,t^\star}\}\big|}.
+\end{equation}
+\end{proposition}
+\begin{proof}
+Scikit-learn computes $\mathrm{AP}=\sum_{n}(R_n-R_{n-1})P_n$ over distinct
+score thresholds in decreasing order. Here $R_n$ is recall and $P_n$ is
+precision at threshold $n$. With one relevant item, recall is $0$ above the
+threshold $\bar s_{q,t^\star}$ and jumps to $1$ there. The sum therefore has
+one nonzero term, $1\cdot P$. $P$ is the share of relevant items among all
+items scoring at least $\bar s_{q,t^\star}$, which is $1/|\{a:\bar s_{q,a}\ge\bar s_{q,t^\star}\}|$.
+\end{proof}
+So mAP in this benchmark is a mean reciprocal rank in which ties count
+pessimistically. The C++ and NumPy kernels use this closed form, and the tests
+check it against scikit-learn exactly, including heavy ties.
+
+\paragraph{Stable rank and hit@$K$.} The frozen code sorts treatments by
+$\bar s_{q,a}$ in descending order with Python's stable sort. Treatments are
+listed in order of first appearance among the candidates. The target's position
+is therefore
+\begin{equation}
+  \rho_q = \big|\{a:\bar s_{q,a}>\bar s_{q,t^\star}\}\big|
+          +\big|\{a:\bar s_{q,a}=\bar s_{q,t^\star},\ \text{first}(a)<\text{first}(t^\star)\}\big|+1,
+\end{equation}
+where $\text{first}(a)$ is the first candidate position at which treatment $a$
+appears. Then $\mathrm{hit@}K_q=\1\{\rho_q\le K\}$. This tie rule is
+reproduced exactly in both kernels.
+
+\paragraph{Coverage.} A query is evaluable if $N_q^{+}>0$. Coverage is
+$|\mathcal{Q}_{\text{eval}}|/Q$, which is $180/1{,}079=16.7\%$ in the published
+held-out-plate run.
+
+%======================================================================
+\section{What the identifier-stripped TF-IDF mode measures}\label{sec:tfidf}
+%======================================================================
+
+In the frozen code the TF-IDF score is
+\begin{equation}
+  s^{\text{TF-IDF}}_{qc}=\cosim\!\big(\psi(\tau(t(q))),\ \psi(\tau(t(c)))\big),
+\end{equation}
+where $\psi$ is the TF-IDF vectorizer (unigrams and bigrams). Both arguments
+are \emph{texts}. The candidate side is the candidate's own permitted
+metadata, not its morphology $\bm v_c$. The mode therefore measures how much
+retrieval is possible from label access alone. It is a reference point, not a
+competing morphology retriever. That motivates the morphology-only references
+in the next section, which use the same information but only cell
+measurements.
+
+%======================================================================
+\section{Training-centroid morphology references}\label{sec:centroid}
+%======================================================================
+
+\paragraph{Definition.} Let $\kappa(\cdot)$ be a lookup key: either the
+treatment $t$ or the permitted query text $\tau(t)$. The training centroid for
+key value $\kappa$ is
+\begin{equation}
+  \bm c_\kappa=\frac{1}{n_\kappa}\sum_{i\in\mathcal{D}_{\text{train}}:\ \kappa(i)=\kappa}\bm y_i,
+  \qquad n_\kappa=\big|\{i\in\mathcal{D}_{\text{train}}:\kappa(i)=\kappa\}\big|.
+\end{equation}
+The score for query $q$ and candidate $c$ is $s_{qc}=\cosim(\bm c_{\kappa(q)},\bm v_c)$.
+If $n_{\kappa(q)}=0$, query $q$ is marked unavailable ($q\notin\mathcal{Q}_a$),
+and its metrics are set to missing rather than computed from all-zero, tied scores.
+
+\begin{itemize}[leftmargin=*]
+\item \code{train\_treatment\_centroid\_morphology} uses $\kappa=t$. It asks how
+reproducible a treatment's morphology is from training plates to test plates.
+It uses no text at all.
+\item \code{train\_query\_text\_centroid\_morphology} uses $\kappa=\tau(t)$. This
+key carries exactly the information TF-IDF is allowed (gene plus perturbation
+type), but scoring is done against cells. It is the morphology analogue of TF-IDF.
+\end{itemize}
+
+\begin{proposition}[Linear bridges cannot beat the text centroid on seen texts]\label{prop:centroid}
+Let the training texts take $U$ distinct values with embeddings
+$\bm x^{(1)},\dots,\bm x^{(U)}$. Suppose the augmented vectors
+$(1,\bm x^{(u)\prime})'$ are linearly independent, which requires $U\le k+1$.
+Then the least-squares fit of $\bm Y$ on $[\1,\bm X]$ predicts, at each
+training text $\bm x^{(u)}$, the mean of the training rows with that text,
+i.e.\ $\bm c_{\tau}$.
+\end{proposition}
+\begin{proof}
+Group the rows by text. The squared loss is
+$\sum_u\sum_{i:\bm x_i=\bm x^{(u)}}\|\bm y_i-\bm f(\bm x^{(u)})\|^2$. It is
+minimised over unrestricted values $\bm f(\bm x^{(u)})$ by the group means.
+Linear independence means an affine map can interpolate any $U$ target values
+at the $U$ points, so the unrestricted minimum is attainable.
+\end{proof}
+\begin{remark}
+Under the held-out-plate split, the query texts are the same texts seen in
+training. Proposition~\ref{prop:centroid} says that ridge, the Bayesian
+projection, and PLS or CCA with enough components all approach the
+text-centroid scores as shrinkage vanishes. Any gap between a linear bridge
+and the text centroid is the cost of shrinkage or truncation, not of the
+language model. This is why the text centroid is the right ceiling for the
+linear modes under held-out plates. Under the held-out-gene split
+(Section~\ref{sec:gene}) no centroid exists, and the bridges must genuinely
+interpolate in embedding space.
+\end{remark}
+
+%======================================================================
+\section{Historical fixed ridge (unchanged)}\label{sec:ridge}
+%======================================================================
+
+The frozen mode \code{frozen\_text\_embeddings\_linear\_projection} solves
+\begin{equation}
+  (\hat{\bm b}_0,\hat{\bm B}_{\text{ridge}})=\arg\min_{\bm b_0,\bm B}
+  \ \|\bm Y-\1\bm b_0'-\bm X\bm B\|_F^2+\alpha\|\bm B\|_F^2,\qquad \alpha=1,
+\end{equation}
+where $\bm b_0\in\R^m$ is an unpenalised intercept and $\|\cdot\|_F$ is the
+Frobenius norm. The solution is
+$\hat{\bm B}_{\text{ridge}}=(\tilde{\bm X}'\tilde{\bm X}+\alpha\bm I_k)^{-1}\tilde{\bm X}'\tilde{\bm Y}$.
+The penalty $\alpha=1$ is fixed by hand. Because the penalty acts on raw
+embedding units, its effective strength depends on the encoder's scale, which
+differs across BiomedBERT, MedCPT, and BioLORD. The Bayesian projection below
+replaces this hand choice with an estimate.
+
+%======================================================================
+\section{Conjugate Normal--Inverse-Wishart projection}\label{sec:niw}
+%======================================================================
+
+\subsection{Model}
+
+After centering (Section~\ref{sec:centering}), the model is
+\begin{align}
+  \tilde{\bm Y}\mid\bm B,\bm\Sigma &\sim \MN\big(\tilde{\bm X}\bm B,\ \bm I_T,\ \bm\Sigma\big), \label{eq:lik}\\
+  \bm B\mid\bm\Sigma &\sim \MN\big(\bm 0,\ \bm\Omega,\ \bm\Sigma\big),
+     \quad\text{i.e.}\quad \vect(\bm B)\mid\bm\Sigma\sim\mathcal N(\bm 0,\ \bm\Sigma\otimes\bm\Omega), \label{eq:prior}\\
+  \bm\Sigma &\sim \IW(\bm\Psi,\ d), \label{eq:iw}\\
+  \bm\Omega &= \lambda^2\,\bm S^{-2}=\lambda^2\diag\!\big(s_1^{-2},\dots,s_k^{-2}\big). \label{eq:omega}
+\end{align}
+Equation~\eqref{eq:lik} says each training row has Gaussian errors with
+covariance $\bm\Sigma$ across morphology features. Equation~\eqref{eq:prior}
+puts a zero-mean Gaussian prior on the coefficients. Its covariance factors
+into a part across text dimensions ($\bm\Omega$) and a part across morphology
+features ($\bm\Sigma$).
+
+\paragraph{Why this prior (connection to Bayesian VARs).} The structure
+\eqref{eq:prior}--\eqref{eq:iw} is the conjugate Normal--Inverse-Wishart prior
+used for large Bayesian vector autoregressions
+\cite{kadiyala1997,banbura2010,glp2015}. Under \eqref{eq:prior}, the prior
+variance of the coefficient linking text dimension $j$ to morphology feature
+$\ell$ is
+\begin{equation}
+  \operatorname{Var}(B_{j\ell}\mid\bm\Sigma)=\Sigma_{\ell\ell}\,\Omega_{jj}
+  =\lambda^2\,\frac{\Sigma_{\ell\ell}}{s_j^2}.
+\end{equation}
+This is the Minnesota scaling \cite{litterman1986}: the prior standard
+deviation is the overall tightness $\lambda$ times the ratio of the
+response's scale to the regressor's scale. It makes the prior invariant to
+the units of each embedding dimension, which matters because frozen encoders
+have dimensions with very different variances. Two Minnesota features do not
+apply here, because there are no lags:
+\begin{itemize}[leftmargin=*]
+\item there is no lag-decay factor;
+\item there is no unit prior mean on own lags. The prior mean is $\bm 0$,
+meaning ``text says nothing about morphology'' unless the data say otherwise.
+This is the stationary-variable choice of \cite{banbura2010}.
+\end{itemize}
+This is therefore a cross-sectional multivariate regression with BVAR prior
+machinery. It is not a vector autoregression.
+
+\paragraph{Why these inverse-Wishart settings.} $d=m+2$ is the smallest
+integer for which $\E[\bm\Sigma]$ exists. It is the least informative proper
+choice. With $\bm\Psi=(d-m-1)\diag(\hat\sigma^2_\ell)$, the prior mean is
+$\E[\bm\Sigma]=\diag(\hat\sigma^2_\ell)$, a data-scaled diagonal guess, as in
+\cite{glp2015}. Since morphology is standardized, $\hat\sigma^2_\ell\approx 1$.
+
+\subsection{Posterior}
+
+Conjugacy gives a closed-form posterior:
+\begin{align}
+  \bm B\mid\bm\Sigma,\tilde{\bm Y} &\sim \MN\big(\hat{\bm B},\ (\tilde{\bm X}'\tilde{\bm X}+\bm\Omega^{-1})^{-1},\ \bm\Sigma\big),\\
+  \hat{\bm B} &= (\tilde{\bm X}'\tilde{\bm X}+\bm\Omega^{-1})^{-1}\tilde{\bm X}'\tilde{\bm Y}, \label{eq:postmean}\\
+  \bm\Sigma\mid\tilde{\bm Y} &\sim \IW\big(\bm\Psi+\hat{\bm E}'\hat{\bm E}+\hat{\bm B}'\bm\Omega^{-1}\hat{\bm B},\ d+T\big),
+  \qquad \hat{\bm E}=\tilde{\bm Y}-\tilde{\bm X}\hat{\bm B}.
+\end{align}
+The posterior mean $\hat{\bm B}$ does not depend on $\bm\Sigma$. Prediction for
+a query embedding $\bm u_q$ is $\hat{\bm y}_q=(\bm u_q-\bar{\bm x})'\hat{\bm B}+\bar{\bm y}$,
+and the score is $s_{qc}=\cosim(\hat{\bm y}_q,\bm v_c)$.
+
+\paragraph{Relation to ridge.} By \eqref{eq:postmean},
+$\hat{\bm B}$ is a generalized ridge estimator with penalty matrix
+$\bm\Omega^{-1}=\lambda^{-2}\bm S^2$. Equivalently, standardize each text
+dimension ($\bm Z=\tilde{\bm X}\bm S^{-1}$) and apply isotropic ridge with
+penalty $\lambda^{-2}$. The test \code{test\_posterior\_mean\_equals\_generalized\_ridge}
+confirms this against scikit-learn. A Gaussian prior is therefore an $L_2$
+penalty. The Bayesian contribution is (i)~a principled, unit-free shape for the
+penalty and (ii)~an estimate of its strength from the evidence.
+
+\subsection{Marginal likelihood (evidence)}
+
+Integrating out $\bm B$ and then $\bm\Sigma$ gives a matrix-variate $t$
+density \cite{gupta2000}:
+\begin{equation}\label{eq:evidence}
+\begin{aligned}
+  \log p(\tilde{\bm Y}\mid\lambda) = {}& -\tfrac{Tm}{2}\log\pi
+   +\log\Gamma_m\!\big(\tfrac{T+d}{2}\big)-\log\Gamma_m\!\big(\tfrac{d}{2}\big)
+   -\tfrac{m}{2}\log\big|\bm I_T+\tilde{\bm X}\bm\Omega\tilde{\bm X}'\big| \\
+  &+\tfrac{d}{2}\log|\bm\Psi|
+   -\tfrac{T+d}{2}\log\Big|\bm\Psi+\tilde{\bm Y}'\big(\bm I_T+\tilde{\bm X}\bm\Omega\tilde{\bm X}'\big)^{-1}\tilde{\bm Y}\Big|.
+\end{aligned}
+\end{equation}
+\emph{Derivation sketch.} From \eqref{eq:lik}--\eqref{eq:prior},
+$\tilde{\bm Y}=\tilde{\bm X}\bm B+\bm E$ is a sum of independent matrix normals
+with common column covariance $\bm\Sigma$. Hence
+$\tilde{\bm Y}\mid\bm\Sigma\sim\MN(\bm 0,\bm A,\bm\Sigma)$ with
+$\bm A=\bm I_T+\tilde{\bm X}\bm\Omega\tilde{\bm X}'$. Multiplying by the
+$\IW(\bm\Psi,d)$ density and integrating $\bm\Sigma$ gives an inverse-Wishart
+normalizing constant with scale $\bm\Psi+\tilde{\bm Y}'\bm A^{-1}\tilde{\bm Y}$
+and degrees of freedom $d+T$. That yields \eqref{eq:evidence}. For $m=1$ it
+reduces to a multivariate Student-$t$ with $d$ degrees of freedom and scale
+$(\Psi/d)\bm A$. The test \code{test\_single\_output\_evidence\_is\_multivariate\_t}
+checks this case.
+
+\subsection{Fast evaluation over a grid of $\lambda$}
+
+Equation~\eqref{eq:evidence} involves $T\times T$ matrices with $T\approx 3{,}000$.
+Two identities reduce it to one eigendecomposition of the $k\times k$ matrix
+$\bm Z'\bm Z=\bm V_{\!e}\diag(e_j)\bm V_{\!e}'$, which serves every $\lambda$.
+In $\bm Z$-coordinates the prior covariance is $\lambda^2\bm I_k$ and
+$\tilde{\bm X}\bm\Omega\tilde{\bm X}'=\lambda^2\bm Z\bm Z'$.
+
+\begin{lemma}[Determinant lemma]
+$\log|\bm I_T+\lambda^2\bm Z\bm Z'|=\log|\bm I_k+\lambda^2\bm Z'\bm Z|=\sum_{j=1}^{k}\log(1+\lambda^2 e_j)$.
+\end{lemma}
+
+\begin{lemma}[Woodbury identity]
+$\tilde{\bm Y}'(\bm I_T+\lambda^2\bm Z\bm Z')^{-1}\tilde{\bm Y}
+=\tilde{\bm Y}'\tilde{\bm Y}-\bm W'\diag\!\Big(\frac{1}{e_j+\lambda^{-2}}\Big)\bm W$,
+with $\bm W=\bm V_{\!e}'\bm Z'\tilde{\bm Y}$.
+\end{lemma}
+
+The posterior mean becomes
+\begin{equation}
+  \hat{\bm B}=\bm S^{-1}\bm V_{\!e}\diag\!\Big(\frac{1}{e_j+\lambda^{-2}}\Big)\bm W.
+\end{equation}
+Each grid point then costs one $m\times m$ log-determinant. The fast
+implementation is tested against a direct $T\times T$ computation of
+\eqref{eq:evidence} to $10^{-9}$ relative error.
+
+\paragraph{Rank deficiency is handled.} Rows that share a treatment share one
+text vector, so $\operatorname{rank}(\bm Z)\le U$, the number of distinct
+training texts (a few hundred, well below $k=768$). Zero eigenvalues contribute
+$\log(1+0)=0$ and a shrinkage factor of $\lambda^2$. Nothing is inverted
+numerically, so the computation stays stable.
+
+\subsection{Selecting $\lambda$}
+
+With a flat hyperprior (the default),
+\begin{equation}
+  \hat\lambda=\arg\max_{\lambda\in\Lambda}\log p(\tilde{\bm Y}\mid\lambda),\qquad
+  \Lambda=\{10^{-3},10^{-2.9},\dots,10^{1}\}\ (41\text{ log-spaced points}).
+\end{equation}
+This is type-II maximum likelihood (empirical Bayes). With the optional Gamma
+hyperprior of \cite{glp2015},
+\begin{equation}
+  \hat\lambda=\arg\max_{\lambda\in\Lambda}\Big[\log p(\tilde{\bm Y}\mid\lambda)+\log f_\Gamma(\lambda;\alpha_\Gamma,\theta_\Gamma)\Big],
+\end{equation}
+where $f_\Gamma$ is the Gamma density with shape $\alpha_\Gamma$ and scale
+$\theta_\Gamma$. These are set from a desired mode $\mu_\Gamma$ and standard
+deviation $\sigma_\Gamma$ by solving $\mu_\Gamma=(\alpha_\Gamma-1)\theta_\Gamma$
+and $\sigma_\Gamma^2=\alpha_\Gamma\theta_\Gamma^2$:
+\begin{equation}
+  \theta_\Gamma=\frac{-\mu_\Gamma+\sqrt{\mu_\Gamma^2+4\sigma_\Gamma^2}}{2},\qquad
+  \alpha_\Gamma=\frac{\mu_\Gamma}{\theta_\Gamma}+1.
+\end{equation}
+The defaults $\mu_\Gamma=0.2$ and $\sigma_\Gamma=0.4$ are the GLP values for
+VARs. Their scale may not suit $k=768$ correlated regressors, which is why the
+flat hyperprior is the default.
+
+\paragraph{Reported diagnostics.} The run records $\hat\lambda$ and the
+equivalent ridge penalty $\lambda^{-2}$ in $\bm Z$-units. It also records the
+effective degrees of freedom
+\begin{equation}
+  \mathrm{df}(\lambda)=\tr\!\big(\bm Z(\bm Z'\bm Z+\lambda^{-2}\bm I)^{-1}\bm Z'\big)=\sum_{j}\frac{e_j}{e_j+\lambda^{-2}},
+\end{equation}
+and warns if $\hat\lambda$ lies on the edge of $\Lambda$. An edge solution
+means the grid, not the data, chose the answer.
+
+\subsection{Centering and the intercept}\label{sec:centering}
+
+A flat prior on the intercept $\bm b_0$ is handled by centering. Let
+$\bm H=\bm I_n-\1\1'/n$ and let $\bm Q_H\in\R^{n\times(n-1)}$ be an orthonormal
+basis of its column space. Integrating out $\bm b_0$ leaves the likelihood of
+$\bm Q_H'\bm Y$ given $\bm Q_H'\bm X$, a regression with $T=n-1$ rows. Its
+Gram matrices equal those of the centered data:
+$(\bm Q_H'\bm X)'(\bm Q_H'\bm X)=\tilde{\bm X}'\tilde{\bm X}$, and likewise
+for the other products. So \eqref{eq:evidence} is applied to the centered data
+with $T=n-1$, up to an additive constant that does not depend on $\lambda$.
+
+\subsection{Limitations of the prior}
+
+\begin{itemize}[leftmargin=*]
+\item The Kronecker form forces one tightness for every morphology feature.
+Feature-specific tightness would need a non-conjugate prior and simulation
+(for example Gibbs sampling), losing the closed form.
+\item Replicate profiles of one treatment share one $\bm x_i$. The evidence
+treats them as independent observations, which tends to favour weaker
+shrinkage. A treatment-level likelihood with replicate-count weights is a
+possible refinement.
+\end{itemize}
+
+%======================================================================
+\section{Partial least squares and canonical correlation}\label{sec:plscca}
+%======================================================================
+
+Both use the repository's existing \code{AlignmentEstimator}, which wraps
+scikit-learn. Both standardize $\bm X$ and $\bm Y$ internally. For component
+$r=1,\dots,R$ they work on deflated matrices $\bm X_{r-1}$ and $\bm Y_{r-1}$,
+with $\bm X_0$ and $\bm Y_0$ the standardized data.
+
+\paragraph{PLS (NIPALS, regression mode).}
+\begin{equation}
+  (\bm w_r,\bm c_r)=\arg\max_{\|\bm w\|=\|\bm c\|=1}\operatorname{Cov}(\bm X_{r-1}\bm w,\ \bm Y_{r-1}\bm c).
+\end{equation}
+$\bm w_r$ and $\bm c_r$ are the leading left and right singular vectors of
+$\bm X_{r-1}'\bm Y_{r-1}$. Scores are $\bm t_r=\bm X_{r-1}\bm w_r$. Deflation
+uses $\bm p_r=\bm X_{r-1}'\bm t_r/(\bm t_r'\bm t_r)$ and
+$\bm q_r=\bm Y_{r-1}'\bm t_r/(\bm t_r'\bm t_r)$:
+$\bm X_r=\bm X_{r-1}-\bm t_r\bm p_r'$ and $\bm Y_r=\bm Y_{r-1}-\bm t_r\bm q_r'$.
+With $\bm W_R=[\bm w_1,\dots,\bm w_R]$ and similarly $\bm P_R$, $\bm Q_R$, the
+coefficients are $\hat{\bm B}_{\text{PLS}}=\bm W_R(\bm P_R'\bm W_R)^{-1}\bm Q_R'$.
+PLS is chosen because it handles many highly correlated predictors on both
+sides with few components. Default $R=16$.
+
+\paragraph{CCA (canonical mode).}
+\begin{equation}
+  (\bm w_r,\bm c_r)=\arg\max\ \operatorname{Corr}(\bm X_{r-1}\bm w,\ \bm Y_{r-1}\bm c).
+\end{equation}
+Correlation rather than covariance makes CCA invariant to the scale of each
+block, but it is unstable when $\bm X'\bm X$ is rank-deficient, as here.
+Scikit-learn uses pseudo-inverses and an iterative solver. Prediction uses the
+same coefficient formula as PLS. Default $R=8$. A convergence warning is
+recorded in the run warnings and should be read as ``provisional''.
+
+\paragraph{Rank bound.} The runner sets
+$R\leftarrow\max\{1,\min(R,\ n-1,\ k,\ m)\}$ and records any reduction.
+
+%======================================================================
+\section{Contrastive projection}\label{sec:contrastive}
+%======================================================================
+
+This uses the repository's existing NumPy network. A two-layer network maps
+text to morphology space,
+$f(\bm x)=\bm W_2'\max(\bm 0,\bm W_1'\bm x+\bm b_1)+\bm b_2$, with hidden
+width $h=32$ by default. Here $\bm W_1\in\R^{k\times h}$,
+$\bm W_2\in\R^{h\times m}$, $\bm b_1\in\R^h$, and $\bm b_2\in\R^m$. Let
+$\hat{\bm z}_i=f(\bm x_i)/\|f(\bm x_i)\|$ and $\hat{\bm y}_a=\bm y_a/\|\bm y_a\|$.
+The logits and softmax are
+\begin{equation}
+  \ell_{ia}=\frac{\hat{\bm z}_i'\hat{\bm y}_a}{\tau_{\text{temp}}},\qquad
+  p_{ia}=\frac{\exp\ell_{ia}}{\sum_{a'}\exp\ell_{ia'}}.
+\end{equation}
+The multi-positive target distribution is uniform over training profiles of
+the same treatment:
+\begin{equation}
+  \pi_{ia}=\frac{\1\{t(a)=t(i)\}}{\big|\{a':t(a')=t(i)\}\big|}.
+\end{equation}
+The loss is the cross-entropy
+$\mathcal L=-\frac1n\sum_i\sum_a\pi_{ia}\log p_{ia}$. It is trained by
+full-batch gradient descent with step size $\eta=0.01$, elementwise gradient
+clipping at $\pm10$, $\tau_{\text{temp}}=0.1$, and 100 epochs. This is the
+supervised contrastive objective \cite{khosla2020,oord2018}. Treating
+same-treatment replicates as positives avoids penalising true matches as
+negatives. Scoring is cosine, consistent with the unit-normalized training
+geometry. The defaults are untuned and should be treated as a first pass.
+
+%======================================================================
+\section{Gradient-boosted projection}\label{sec:gbm}
+%======================================================================
+
+\paragraph{Why reduced rank.} Boosted trees predict one output at a time, and
+$m$ can be 904. Morphology features are highly correlated, so the first few
+principal components carry most of the variance. The steps are as follows.
+\begin{enumerate}[leftmargin=*]
+\item Compute the SVD $\tilde{\bm Y}=\bm U_y\bm D_y\bm V_y'$ of the training
+morphology. Keep the first $R$ right singular vectors, $\bm V_R\in\R^{m\times R}$,
+with $R=32$ by default. Component scores are $\bm\Theta=\tilde{\bm Y}\bm V_R$. The
+explained variance $\sum_{r\le R}d_r^2/\sum_r d_r^2$ is recorded.
+\item For each $r$, fit a histogram gradient-boosted regressor $F_r$ to the
+column $\bm\Theta_{\cdot r}$ from $\bm X$.
+\item Predict $\hat{\bm y}_q=\bm V_R\big(F_1(\bm u_q),\dots,F_R(\bm u_q)\big)'+\bar{\bm y}$.
+\end{enumerate}
+
+\paragraph{Boosting recursion (squared loss).} With $F_r^{(0)}$ equal to the
+mean of $\bm\Theta_{\cdot r}$, each iteration $\mu=1,\dots,M$ computes residuals
+$\varrho_i=\Theta_{ir}-F_r^{(\mu-1)}(\bm x_i)$ and fits a regression tree $h_\mu$
+with at most 15 leaves on features binned into at most 255 histogram bins. The
+leaf values are
+\begin{equation}
+  w_{\text{leaf}}=\frac{\sum_{i\in\text{leaf}}\varrho_i}{n_{\text{leaf}}+\lambda_2},
+\end{equation}
+and the update is $F_r^{(\mu)}=F_r^{(\mu-1)}+\nu\,h_\mu$. The defaults are
+$\nu=0.05$, $M=200$, and $\lambda_2=1$. This is the histogram algorithm of
+LightGBM \cite{ke2017}, as implemented in scikit-learn, so no new dependency is added.
+
+\paragraph{Why early stopping is off.} Early stopping holds out a random
+subset of rows. Replicate wells of one treatment would land on both sides of
+that split, so the stopping rule would reward memorising treatments. That is
+the leakage this benchmark exists to prevent. A fixed $M$ is used instead.
+
+\paragraph{What boosting can and cannot add.} Trees are invariant to monotone
+transforms of each input and capture interactions that linear bridges miss.
+However, the training data contain only $U$ distinct text vectors, a few
+hundred. Under held-out-plate, Proposition~\ref{prop:centroid} still caps what
+any method can learn about seen texts. Under held-out-gene, trees split on
+individual embedding coordinates, which tends to generalize poorly to unseen
+texts. Boosting is therefore a stress test of the nonlinear hypothesis, not an
+expected winner.
+
+%======================================================================
+\section{Held-out-gene split}\label{sec:gene}
+%======================================================================
+
+\paragraph{Definition.} Let $\mathcal G=\{\kappa(g_i):i \text{ annotated}\}$
+be the set of normalized genes. Shuffle $\mathcal G$ with the run seed and let
+$\mathcal G_{\text{test}}$ be the first $\max\{1,\operatorname{round}(0.25|\mathcal G|)\}$
+genes. These are the same fraction and shuffle as the frozen splits. Then
+\begin{equation}
+  \mathcal D_{\text{test}}=\{i:\kappa(g_i)\in\mathcal G_{\text{test}}\},\qquad
+  \mathcal D_{\text{train}}=\text{all other profiles, including unannotated ones}.
+\end{equation}
+The code asserts both gene disjointness and treatment disjointness.
+
+\paragraph{Why the treatment split leaks.} Call two treatments siblings if they
+share a gene (for example two CRISPR guides, an ORF, and a compound for the
+same target). Under a random held-out-treatment split with test fraction
+$0.25$, a test treatment with $\zeta$ siblings has at least one sibling in
+training with probability about $1-0.25^{\zeta}$. That is about $94\%$ for
+$\zeta=2$. Gene-level text and gene-level morphology are therefore usually
+visible in training. Holding out genes removes this route.
+
+\paragraph{Consequences.} Under held-out-gene:
+\begin{itemize}[leftmargin=*]
+\item both centroid modes have no training key and are skipped with a
+warning, which is expected;
+\item TF-IDF still matches gene names, because it reads the candidates' own
+metadata (Section~\ref{sec:tfidf}). It remains a label-access reference;
+\item the learned bridges must map unseen texts to morphology. This is the
+condition in which biological descriptions (follow-up proposal~1) become a
+meaningful test.
+\end{itemize}
+
+%======================================================================
+\section{Reporting changes}\label{sec:reporting}
+%======================================================================
+
+\paragraph{Availability.} For mode $a$, metrics are averaged over
+$\mathcal Q_{\text{eval}}\cap\mathcal Q_a$. The summary adds
+$n_{\text{scored}}=|\mathcal Q_{\text{eval}}\cap\mathcal Q_a|$ next to the
+existing counts. The manifest records the availability share
+$|\mathcal Q_a|/Q$, so a mode cannot look better simply by scoring fewer queries.
+
+\paragraph{Paired differences against two references.} For a metric $\mathcal M$,
+$\Delta_q=\mathcal M_q^{(a)}-\mathcal M_q^{(\text{ref})}$ is averaged over
+queries evaluable under both. There are two references: identifier-stripped
+TF-IDF and the treatment centroid.
+Pairing on the same queries removes query difficulty from the comparison.
+
+%======================================================================
+\section{Bootstrap with $1{,}000\times$ more draws}\label{sec:bootstrap}
+%======================================================================
+
+\paragraph{I.i.d.\ query bootstrap (the frozen estimand).} For values
+$\{\mathcal M_q\}_{q=1}^{N}$, each draw $b$ samples indices
+$q^{(b)}_1,\dots,q^{(b)}_N$ uniformly with replacement and computes
+$\bar{\mathcal M}^{(b)}=\frac1N\sum_{p}\mathcal M_{q^{(b)}_p}$. The 95\%
+interval is the 2.5th and 97.5th percentiles of
+$\{\bar{\mathcal M}^{(b)}\}_{b=1}^{B}$, computed with NumPy's linear-interpolation
+quantiles.
+
+\paragraph{Why $B=200{,}000$, and what it does not do.} A percentile endpoint
+$\hat\xi_p$ estimated from $B$ draws has Monte Carlo standard error
+approximately
+\begin{equation}
+  \operatorname{SE}(\hat\xi_p)\approx\frac{\sqrt{p(1-p)/B}}{f(\xi_p)},
+\end{equation}
+where $f$ is the density of the bootstrap distribution at the true quantile
+$\xi_p$. Going from $B=200$ to $B=200{,}000$ shrinks this simulation error by
+$\sqrt{1000}\approx31.6$. It does \emph{not} narrow the interval. The width is
+set by $N=180$ evaluable queries and by the dependence between them.
+
+\paragraph{Treatment-cluster bootstrap (optional).} Queries from one treatment
+are correlated, so i.i.d.\ intervals are too narrow. With $G$ treatments, let
+$S_\gamma=\sum_{q:t(q)=\gamma}\mathcal M_q$ and $N_\gamma=|\{q:t(q)=\gamma\}|$
+be the sum and count for treatment $\gamma$. Each draw samples
+$\gamma^{(b)}_1,\dots,\gamma^{(b)}_G$ with replacement and computes the
+query-weighted ratio
+\begin{equation}
+  \bar{\mathcal M}^{(b)}=\frac{\sum_{p=1}^{G}S_{\gamma^{(b)}_p}}{\sum_{p=1}^{G}N_{\gamma^{(b)}_p}}.
+\end{equation}
+After an $O(N)$ pass to form $(S_\gamma,N_\gamma)$, each draw costs $O(G)$.
+This is enabled with \code{--bootstrap-unit treatment\_cluster}. The default
+stays at the frozen query-level estimand.
+
+\paragraph{Seeds.} Each summary row uses its own seed, derived from the first
+8 bytes of SHA-256(mode, comparison, metric). Results therefore do not depend
+on the order in which rows are computed.
+
+%======================================================================
+\section{C++ kernels and their NumPy twins}\label{sec:cpp}
+%======================================================================
+
+\paragraph{What was ported and why.} Only the parts that are slow because of
+Python-level loops were ported:
+\begin{itemize}[leftmargin=*]
+\item the per-query scoring loop, which costs $O(QC+QL)$ per mode;
+\item the bootstrap draws, which cost $O(BN)$ i.i.d.\ or $O(BG)$ clustered.
+\end{itemize}
+Matrix factorizations (ridge, the Bayesian projection, PCA, PLS, CCA) already
+run in compiled BLAS and LAPACK code through NumPy, so they were not ported.
+
+\paragraph{Interface.} The C++ code exposes a plain C interface and is loaded
+with Python's standard-library \code{ctypes}. No pybind11 or other build
+dependency is needed. If the library is not built, \code{backend="auto"} falls
+back to NumPy.
+
+\paragraph{Scoring kernel.} The kernel makes one pass over candidates per
+query. It keeps per-treatment maxima $\bar s_{q,t}$ and first-appearance order,
+then applies Proposition~\ref{prop:ap} and the stable-rank formula. Queries are
+split across threads. Tests require exact agreement with the frozen
+scikit-learn-based scorer for all four filters, with and without heavy ties.
+
+\paragraph{Random numbers.} Draw $b$ gets its own generator, xoshiro256**
+\cite{blackman2021}, seeded by splitmix64 from (seed, $b$). The output is
+therefore identical for any number of threads, and the test suite checks this.
+Uniform integers in $[0,N)$ use Lemire's unbiased multiply-and-reject method
+\cite{lemire2019}. The NumPy twin uses NumPy's PCG64 generator, so the
+individual draws differ while the distribution is the same. Tests compare means
+and standard deviations of the two at $50{,}000$ draws.
+
+\paragraph{Build.} \code{python scripts/build\_fast\_kernels.py} compiles with
+\code{-O3 -std=c++17 -pthread}. The flag \code{--native-arch} adds
+\code{-march=native}, which is faster but produces a CPU-specific binary.
+
+
+%======================================================================
+\section{Hyperparameter tuning without leakage}\label{sec:tuning}
+%======================================================================
+
+\paragraph{Design.} Tuning is nested inside the outer training partition.
+Training rows are grouped exactly like the outer split: by plate for
+held-out-plate, by gene for held-out-gene, by treatment, well, or batch for the
+others. Whole groups are shuffled with the run seed and dealt into
+$K_{\text{in}}=3$ inner folds $\mathcal F_1,\dots,\mathcal F_{K_{\text{in}}}$.
+For each configuration $\vartheta\in\Theta_{\text{grid}}$ and fold $\kappa$:
+\begin{enumerate}[leftmargin=*]
+\item Fit the bridge on training rows outside $\mathcal F_\kappa$, after
+re-standardizing morphology with those rows' means and standard deviations.
+\item Predict morphology for the rows in $\mathcal F_\kappa$. Score retrieval
+among them with the strict scorer, using the same candidate filter and
+relevance rule as the outer evaluation.
+\item Keep the average precision of every inner-validation query with at least
+one positive.
+\end{enumerate}
+The objective pools these over folds,
+\begin{equation}
+  J(\vartheta)=\frac{1}{\sum_\kappa |\mathcal Q^{\text{in}}_{\kappa}|}
+  \sum_{\kappa=1}^{K_{\text{in}}}\ \sum_{q\in\mathcal Q^{\text{in}}_{\kappa}}\mathrm{AP}_q(\vartheta),
+  \qquad
+  \hat\vartheta=\arg\max_{\vartheta\in\Theta_{\text{grid}}}J(\vartheta),
+\end{equation}
+where $\mathcal Q^{\text{in}}_\kappa$ are the evaluable inner-validation
+queries of fold $\kappa$. Ties keep the first configuration in grid order. The
+bridge is then refit with $\hat\vartheta$ on the whole training partition and
+evaluated once on the test partition.
+
+\paragraph{Why grouped, and why the same objective.} Grouping inner folds the
+way the outer split is grouped makes the inner problem a miniature of the outer
+one. Under held-out-gene, the inner validation genes are unseen during inner
+training, so the tuning rewards generalization to new genes, not
+memorization. Optimizing the same retrieval metric that is reported (rather
+than, say, regression error) avoids choosing settings that predict morphology
+well on average but rank poorly.
+
+\paragraph{No test leakage, checked.} The test
+\code{test\_tuning\_is\_recorded\_and\_ignores\_test\_rows} multiplies all
+test-partition morphology by $-3$ and adds $7$. It then checks that every
+tuning table and selection is unchanged.
+
+\paragraph{Grids.} The defaults are below. All are overridable in the run
+configuration. The Bayesian projection is not grid-tuned because its tightness
+$\lambda$ is already selected by marginal likelihood (Section~\ref{sec:niw}).
+The historical fixed ridge stays fixed so the published result is reproducible.
+
+\begin{center}
+\small
+\begin{tabular}{lll}
+\toprule
+Bridge & Parameter & Values \\
+\midrule
+PLS & components $R$ & 4, 8, 16, 32, 64 \\
+CCA & components $R$ & 2, 4, 8, 16 \\
+Contrastive & epochs; $\eta$; $\tau_{\text{temp}}$; $h$ & \{100, 400\}; \{0.01, 0.05\}; \{0.05, 0.1, 0.2\}; 64 \\
+Gradient boosting & $\nu$; $M$; leaves; $R$ & \{0.05, 0.1\}; \{200, 400\}; \{15, 31\}; 32 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Cost.} Each configuration is fit $K_{\text{in}}+1$ times. With the
+defaults this is $5+4+12+8=29$ configurations, or $116$ fits per cell, most of
+them cheap. Gradient boosting dominates. On a 16-core Biowulf node, budget
+roughly an hour per encoder--split--seed cell. Reduce the boosting grid if
+time is short.
+
+\paragraph{What gets recorded.} Every cell's \fpath{fit_metadata.json} holds,
+for each bridge, the full grid with inner objective values, the number of
+inner folds used, the selected configuration, and the final fit's diagnostics.
+
+%======================================================================
+\section{Graded relevance}\label{sec:graded}
+%======================================================================
+
+\paragraph{Why.} The original rule counts only the exact treatment as relevant.
+Retrieving a second CRISPR guide, the ORF, or a compound for the \emph{same
+gene} therefore scores as a complete miss, even though it is biologically a
+near-hit. The graded metrics add partial credit and are reported
+\emph{alongside} the exact metrics, never instead of them.
+
+\paragraph{Definition.} For query $q$ with target treatment $t^\star$ and
+target gene $g^\star=\kappa(\text{gene}(t^\star))$,
+\begin{equation}
+  \mathrm{rel}_q(a)=
+  \begin{cases}
+  1 & a=t^\star,\\
+  \omega_g & a\neq t^\star,\ g^\star\neq\varnothing,\ \kappa(\text{gene}(a))=g^\star,\\
+  0 & \text{otherwise,}
+  \end{cases}
+  \qquad \omega_g=0.5 \text{ by default.}
+\end{equation}
+Following \cite{jarvelin2002}, let $\pi_q(1),\pi_q(2),\dots$ be the stable ranking of $\mathcal T_q$ from
+Section~\ref{sec:eval}. With linear gains,
+\begin{equation}
+  \mathrm{DCG}_q@K=\sum_{n=1}^{\min(K,|\mathcal T_q|)}\frac{\mathrm{rel}_q(\pi_q(n))}{\log_2(n+1)},\qquad
+  \mathrm{nDCG}_q@K=\frac{\mathrm{DCG}_q@K}{\mathrm{IDCG}_q@K},
+\end{equation}
+where $\mathrm{IDCG}_q@K$ is the DCG of the relevances sorted in decreasing
+order. Also reported are $\mathrm{nDCG}_q$ over the full ranking and
+$\text{gene-hit@}K_q=\1\{\exists\,n\le K:\mathrm{rel}_q(\pi_q(n))>0\}$.
+
+\paragraph{Graded evaluability and coverage.} A query is graded-evaluable when
+$\mathcal R_q\neq\varnothing$, i.e.\ some candidate treatment has positive
+relevance. Sibling treatments live on other plates, so graded coverage is at
+least as large as exact coverage and usually larger. It is reported separately
+as \code{graded\_query\_coverage}.
+
+\paragraph{Properties and caveats.}
+\begin{itemize}[leftmargin=*]
+\item With $\omega_g=0$, gene-hit@$K$ equals the exact hit@$K$ (tested).
+\item Identifier-stripped TF-IDF compares gene text, so every same-gene
+treatment ties with the target. That makes TF-IDF a near-ceiling on the graded
+metrics: a reference, not a competitor (Section~\ref{sec:tfidf}).
+\item The choice $\omega_g=0.5$ is a convention. Report results at
+$\omega_g\in\{0, 0.5\}$, or justify another value, before drawing conclusions.
+Pathway-level relevance would need external annotations and is left for later.
+\end{itemize}
+
+\paragraph{Implementation.} \code{pl\_graded\_scores} (C++) and
+\code{reference.graded\_scores} (NumPy) are both tested against a brute-force
+Python implementation for all filters, with heavy ties, to $10^{-12}$.
+
+%======================================================================
+\section{Stating the uncertainty properly}\label{sec:uncertainty}
+%======================================================================
+
+A single interval cannot carry every source of uncertainty. This section lists
+each source, what the run does about it, and what remains uncovered.
+
+\begin{center}
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.27\textwidth}>{\raggedright\arraybackslash}p{0.33\textwidth}>{\raggedright\arraybackslash}p{0.30\textwidth}}
+\toprule
+Source & How it is handled & Reported as \\
+\midrule
+Which queries were sampled & Percentile bootstrap over queries, $B=200{,}000$ & \code{ci95\_low}, \code{ci95\_high} per cell \\
+Correlation among queries of one treatment & Whole-treatment cluster bootstrap & Same columns, \code{bootstrap\_unit = treatment\_cluster} \\
+Which plates or genes were held out; training randomness & $S=5$ seeds, each a new outer split and new model seeds & \code{between\_seed\_sd} \\
+All of the above together & Rubin's rules (below) & \code{combined\_ci95\_low/high} \\
+Comparing about 12 modes against each reference & Paired bootstrap p-values, Holm-adjusted per family & \code{p\_value\_bootstrap}, \code{p\_value\_holm} \\
+Choosing hyperparameters & Nested tuning inside training only & Not an extra interval; selection is inside each cell \\
+Monte Carlo error of the bootstrap & $B=200{,}000$ & Negligible ($\approx 31.6\times$ smaller than at $B=200$) \\
+Coverage (only evaluable queries are scored) & Reported next to every metric & \code{query\_coverage}, \code{graded\_query\_coverage}, \code{n\_scored\_queries} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Rubin's rules across seeds.} For a fixed encoder, split type,
+bootstrap unit, mode, comparison, and metric, let $\hat\theta_s$ be the point
+estimate from seed $s=1,\dots,S$ and $W_s$ its within-seed variance. $W_s$ is
+recovered from the 95\% percentile interval as
+$W_s=\big((\text{high}_s-\text{low}_s)/3.92\big)^2$, a normal approximation.
+Then
+\begin{equation}
+  \bar\theta=\frac1S\sum_s\hat\theta_s,\quad
+  \bar W=\frac1S\sum_s W_s,\quad
+  B_{\text{seed}}=\frac{1}{S-1}\sum_s(\hat\theta_s-\bar\theta)^2,\quad
+  V_{\text{tot}}=\bar W+\Big(1+\frac1S\Big)B_{\text{seed}},
+\end{equation}
+and the combined interval is $\bar\theta\pm1.96\sqrt{V_{\text{tot}}}$. This is
+the multiple-imputation combining rule \cite{rubin1987}, used here because
+each seed is one draw from the distribution of possible splits. The
+$(1+1/S)$ factor accounts for using finitely many seeds. With $S=5$ a
+$t$-quantile would be somewhat wider than $1.96$; the normal value is used
+for simplicity and stated as an approximation.
+
+\paragraph{Paired bootstrap p-values.} For a paired difference with bootstrap
+means $\bar\Delta^{(b)}$,
+\begin{equation}
+  p_{\text{boot}}=\min\Big\{1,\ 2\min\Big(\tfrac1B\textstyle\sum_b\1\{\bar\Delta^{(b)}\le0\},\ \tfrac1B\sum_b\1\{\bar\Delta^{(b)}\ge0\}\Big)\Big\}.
+\end{equation}
+This is the p-value obtained by inverting the percentile interval.
+
+\paragraph{Holm adjustment.} Within each family $\mathcal H$ (same reference
+comparison and metric, across modes), order the $m$ finite p-values
+$p_{(1)}\le\dots\le p_{(m)}$ and set
+\begin{equation}
+  p^{\text{Holm}}_{(i)}=\max_{j\le i}\ \min\big\{1,\ (m-j+1)\,p_{(j)}\big\}.
+\end{equation}
+This controls the family-wise error rate at the nominal level without
+independence assumptions \cite{holm1979}. The aggregated table also counts,
+for each comparison, how many seeds give $p_{\text{Holm}}<0.05$.
+
+\paragraph{What the intervals do not cover.} They are conditional on:
+the CPJUMP1 compound, CRISPR, and ORF plates of one batch; the frozen encoder
+revisions; the preprocessing pipeline; the query template \code{M0\_GENE\_AWARE\_V1};
+and the evaluable subset of queries. They say nothing about other cell lines,
+other laboratories, other batches, or other query wording. Statements should be
+worded to match, for example:
+
+\begin{quote}\small
+``Under held-out plates with same-plate and same-well candidates excluded,
+across 5 seeds, mode X reached mAP $\bar\theta$ (Rubin-combined 95\% interval
+$[\cdot,\cdot]$, treatment-cluster bootstrap; coverage $c$). Its paired
+difference from the treatment-centroid reference was $\bar\Delta$
+(Holm-adjusted $p$ in $k$ of 5 seeds below 0.05).''
+\end{quote}
+
+%======================================================================
+\section{Step-by-step: a real run on Biowulf}\label{sec:runbook}
+%======================================================================
+
+Everything below has been tested on synthetic data in a cloud workspace. It
+has not yet been run on Biowulf or on the real CPJUMP1 files. Lines marked \emph{review} depend on site
+details (modules, partitions, quotas) that must be confirmed on the cluster,
+matching the conventions in \fpath{docs/BIOWULF_BENCHMARK_V2.md}.
+
+\subsection*{1. Get the code}
+\begin{small}
+\begin{verbatim}
+git clone https://github.com/siamakenna/perturb-LM.git && cd perturb-LM
+git fetch /path/to/perturb-LM-strict-path-extensions.bundle \
+    strict-path-extensions-2026-12:strict-path-extensions-2026-12
+git checkout strict-path-extensions-2026-12
+export PLM_CODE="$PWD"
+\end{verbatim}
+\end{small}
+
+\subsection*{2. Set paths (review quotas)}
+\begin{small}
+\begin{verbatim}
+export PLM_RESULTS=/data/$USER/perturb-lm-ext/results   # must contain "results"
+export PLM_ENV=/data/$USER/perturb-lm-ext/venv
+export PLM_CACHE=/data/$USER/perturb-lm-ext/cache
+export PLM_DATA=/data/$USER/perturb-lm-ext/data
+mkdir -p "$PLM_RESULTS" "$PLM_CACHE/models" "$PLM_CACHE/embeddings" "$PLM_DATA"
+\end{verbatim}
+\end{small}
+
+\subsection*{3. Build the environment (review module names)}
+\begin{small}
+\begin{verbatim}
+sinteractive --cpus-per-task=4 --mem=16g --time=01:00:00
+module load python/3.11 gcc          # review
+python3 -m venv "$PLM_ENV" && source "$PLM_ENV/bin/activate"
+pip install --upgrade pip
+pip install -e "$PLM_CODE[dev,phase3c]"
+python scripts/build_fast_kernels.py
+python -m pytest tests/test_phase3c_extensions.py tests/test_phase3c_matrix.py \
+    tests/test_fastpath.py tests/test_bayesian_projection.py \
+    tests/test_benchmark_v2.py tests/test_benchmark_v2_review.py -q
+\end{verbatim}
+\end{small}
+The project supports Python 3.10--3.12. The C++ build needs any C++17 compiler.
+
+\subsection*{4. Stage data and models (offline)}
+\begin{itemize}[leftmargin=*]
+\item Copy the 12 CPJUMP1 files
+\fpath{BR00116991..BR00117002_normalized_feature_select_negcon_batch.csv.gz}
+into \fpath{$PLM_DATA/2020_11_04_CPJUMP1/<plate>/}, the layout the frozen
+loader expects. The loader checks for exactly 12 files and 4{,}524 QC profiles.
+\item BiomedBERT: pre-download the pinned revision into
+\fpath{$PLM_CACHE/huggingface} from a node with internet access.
+\item MedCPT and BioLORD-2023: place the pinned snapshots at
+\fpath{$PLM_CACHE/models/medcpt} and \fpath{$PLM_CACHE/models/biolord-2023}.
+The revisions are recorded in \fpath{docs/COMPARATOR_MODEL_VALIDATION_2026-09-11.md}.
+\end{itemize}
+
+\subsection*{5. Preflight}
+\begin{small}
+\begin{verbatim}
+export HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 HF_HOME="$PLM_CACHE/huggingface"
+python scripts/run_phase3c_extensions_matrix.py preflight \
+  --config configs/extensions/strict_extensions_v1.json \
+  --data-root "$PLM_DATA/2020_11_04_CPJUMP1" --out "$PLM_RESULTS/extensions_v1"
+\end{verbatim}
+\end{small}
+Every line must read \texttt{PASS} or an understood \texttt{WARN}. Any
+\texttt{FAIL} (missing files, wrong population, missing snapshot, bad output
+path) stops here.
+
+\subsection*{6. Smoke test on real files, no GPU}
+\begin{small}
+\begin{verbatim}
+python scripts/run_phase3c_extensions_matrix.py run \
+  --config configs/extensions/smoke_fake_encoder.json \
+  --data-root "$PLM_DATA/2020_11_04_CPJUMP1" --out "$PLM_RESULTS/extensions_smoke"
+\end{verbatim}
+\end{small}
+This exercises loading, both splits, tuning, scoring, graded metrics, and
+aggregation on the real population in minutes. Its numbers are not results.
+Check that \fpath{matrix_report.md} exists, that the held-out-plate cell
+reports 1{,}079 queries, and that the historical TF-IDF mAP matches the
+published $0.157407$ (TF-IDF does not depend on the encoder). If it does not,
+stop: the population or split differs from the published run.
+
+\subsection*{7. Submit the real run (review partition and resources)}
+\begin{small}
+\begin{verbatim}
+mkdir -p "$PLM_RESULTS/logs"
+sbatch --output="$PLM_RESULTS/logs/ext-%j.out" --error="$PLM_RESULTS/logs/ext-%j.err" \
+  --export=ALL,PLM_CODE,PLM_RESULTS,PLM_DATA,PLM_CACHE,PLM_ENV \
+  "$PLM_CODE/slurm/extensions/run_extensions_matrix.sbatch"
+squeue -u "$USER"
+\end{verbatim}
+\end{small}
+The job builds the kernels, reruns preflight, and runs all
+$3\times2\times5=30$ cells. Each finished cell writes a \fpath{COMPLETE}
+marker. If the job is preempted or times out, resubmitting the same command
+skips finished cells. Embeddings are cached in \fpath{$PLM_CACHE/embeddings},
+so each distinct text is encoded once per model. To split the work across
+jobs, copy the configuration file, keep one encoder per copy, and pass it with
+\texttt{PLM\_CONFIG}.
+
+\subsection*{8. Read the outputs}
+\begin{center}
+\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.38\textwidth}>{\raggedright\arraybackslash}p{0.54\textwidth}}
+\toprule
+File (under \fpath{$PLM_RESULTS/extensions_v1}) & Contents \\
+\midrule
+\fpath{matrix_report.md} & Headline table per encoder, split, and bootstrap unit: mAP, hit@10, nDCG@10, gene-hit@10 with Rubin-combined intervals. \\
+\fpath{matrix_aggregated_summary.csv} & Every metric and comparison across seeds: means, within- and between-seed SDs, combined intervals, Holm counts, coverage. \\
+\fpath{matrix_cells_summary.csv} & The per-seed rows behind the aggregates. \\
+\fpath{cells/<encoder>/<split>/seed_<s>/} & Frozen-format summary and manifest, extension manifest, \fpath{fit_metadata.json} (tuning tables, selected settings, $\hat\lambda$). \\
+\fpath{matrix_config.json}, \fpath{population.json} & Exact configuration and input population used. \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection*{9. Checks before reporting anything}
+\begin{enumerate}[leftmargin=*]
+\item The historical modes reproduce the published held-out-plate numbers
+(TF-IDF $0.157407$, projected BiomedBERT $0.033156$, 180 evaluable of 1{,}079).
+The published record does not state its seed; the frozen runner's default is 0,
+so compare against seed 0 first.
+\item No \fpath{status.json} reports an unavailable cell, except centroid modes under
+held-out-gene, which are skipped by design.
+\item The Bayesian $\hat\lambda$ is not on the edge of its grid (a warning is logged if it is).
+\item Any CCA convergence warning is noted next to the CCA result.
+\item Tuning selections are not on the edge of their grids. If they are, widen the grid and rerun.
+\item Results are worded as in Section~\ref{sec:uncertainty}, with coverage stated.
+\end{enumerate}
+Only after these checks do the numbers enter the README or changelog, following
+\fpath{docs/CLAIMS_LADDER.md}.
+
+
+%======================================================================
+\part*{Part II: From research code to a product}
+\addcontentsline{toc}{part}{Part II: From research code to a product}
+%======================================================================
+
+The sections below were added in the final round. They record the agreed product
+direction, explain the operational vocabulary, describe each production component and
+the mathematics behind the new pieces (content hashing, drift statistics, search
+scoring, the Mantel test), catalog the new figures, and end with a summary of
+everything added. Figures here come from the \emph{synthetic demo} and carry a red
+watermark; they show what the real run will produce, not results.
+
+%======================================================================
+\section{Production direction (agreed)}\label{sec:direction}
+%======================================================================
+
+\begin{center}\small
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.2\textwidth}>{\raggedright\arraybackslash}p{0.38\textwidth}>{\raggedright\arraybackslash}p{0.32\textwidth}}
+\toprule
+Track & What it is & Status \\
+\midrule
+A. Validation toolkit (lead) & Leakage audits, champion/challenger runs, uncertainty, automatic validation reports for biology ML retrieval & Pipeline, tracking, versioning, and report stage built \\
+B. Public benchmark (lead) & External teams submit encoders or bridges; the strict protocol scores them & Protocol and reports built; submission format and hosted scoring still needed \\
+C. Natural-language search (gated) & Search a company's own Cell Painting screens with descriptions & Prototype built (index, audited engine, API, explorer); launch depends on the gate below \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\paragraph{Why A and B lead.} Their value does not depend on any language model
+winning. The current evidence (TF-IDF ahead of every frozen encoder) supports them
+today. Track A applies the model-risk-management discipline used for financial models
+(challenger models, independent validation, documented sign-off) to biology ML.
+
+\paragraph{Decision gate for C.} Under \code{held\_out\_gene} with real biological
+descriptions, at least one bridge must (i) beat the random, shuffled-label, and
+unaligned-encoder references with Rubin-combined 95\% intervals above zero, and
+(ii) beat TF-IDF computed on the same description text, with Holm-adjusted
+$p<0.05$ in a majority of seeds. Otherwise C remains a prototype whose engine serves
+as the inference harness for B.
+
+\paragraph{Prerequisites.} (1) A written agreement between the repository owner and
+contributors on ownership, licensing, and contributions; the repository has no
+license today. (2) The first real CPJUMP1 run, checked and signed off. (3) Data-use
+terms for any non-public screen data. The phased roadmap is in
+\fpath{docs/PRODUCTION_DIRECTION.md}.
+
+%======================================================================
+\section{Key concepts in plain language}\label{sec:concepts}
+%======================================================================
+
+\begin{description}[leftmargin=0pt,style=nextline]
+\item[Slurm] The job scheduler on Biowulf and most clusters. A cluster is thousands of
+shared machines, so jobs are not run directly. An \code{.sbatch} script states the
+resources needed (GPUs, CPUs, memory, time) and the commands. \code{sbatch} submits
+it, Slurm queues it and runs it on a free machine, \code{squeue} lists jobs, and
+\code{scancel} stops one.
+\item[Dependency locking] \fpath{pyproject.toml} states ranges such as
+``numpy $\ge$ 1.26''. A lock file records the exact version of every package,
+including indirect ones, with a SHA-256 hash of each download. Installing with
+\code{--require-hashes} from the lock rebuilds the identical environment on any
+machine and refuses tampered packages.
+\item[Container] An image holding an operating system, Python, the locked packages, the
+compiled kernels, and the code. Docker builds it; Apptainer runs it on Biowulf, where
+Docker is not available.
+\item[Continuous integration (CI)] GitHub runs the checks on every push and pull request,
+and nightly, and blocks changes that break them.
+\item[Experiment tracking] Every run records its parameters, metrics, artifacts, and the
+versions of code, data, and environment in one searchable place.
+\item[Data and model versioning] A dataset or model snapshot is identified by the hash
+of its contents, so ``the data'' means one exact set of bytes.
+\end{description}
+
+%======================================================================
+\section{How the pipeline was productionalized}\label{sec:productionalized}
+%======================================================================
+
+\subsection{The run lifecycle}
+
+\begin{center}\small
+\begin{tabular}{cl}
+\toprule
+Stage & What happens (and what is recorded) \\
+\midrule
+0 & Preflight: environment, data population, model snapshots, output path \\
+1 & Versioning: data manifest, model manifests, environment fingerprint (incl.\ lock hashes) \\
+2 & Cells: encoder $\times$ split $\times$ seed, each tuned, scored, bootstrapped; one tracked run per cell \\
+3 & Aggregation: seeds combined with Rubin's rules; Holm counts \\
+4 & Report: figure catalog and \fpath{validation_report.html} with checklist and sign-off \\
+5 & (Product) Search index built from the same preprocessing and bridge \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\subsection{Experiment tracking}
+\fpath{src/perturb_lm/ops/tracking.py} offers three back ends behind one interface:
+\code{none}; \code{local} (plain JSON under \fpath{root/<experiment>/runs/<id>/} plus
+an append-only \fpath{index.jsonl}; no dependencies); and \code{mlflow} (the same
+calls sent to MLflow; use a database URI such as \code{sqlite:///mlflow.db} or a
+tracking server). Each cell logs:
+\begin{itemize}[leftmargin=*]
+\item parameters: encoder, split, seed, filter, bootstrap, tuning flag, gene gain, and
+the selected configuration of every bridge;
+\item metrics: headline point estimates for every mode and both coverages;
+\item tags: git commit, lock-file hashes, data-manifest hash, configuration version;
+\item artifacts: the cell summary, the fit metadata, and the extension manifest.
+\end{itemize}
+\code{load\_runs()} turns the local index into a table, one row per run, for comparison.
+
+\subsection{Data and model versioning}
+For files $f_1,\dots,f_N$ sorted by path, with relative path $\pi_i$, size $b_i$
+in bytes, and content hash $h_i=\mathrm{SHA256}(f_i)$, the manifest stores each
+$(\pi_i,h_i,b_i)$ and the aggregate
+\begin{equation}
+  H=\mathrm{SHA256}\big(\pi_1\,\|\,h_1\,\|\,b_1\ \texttt{\textbackslash n}\ \cdots\ \texttt{\textbackslash n}\ \pi_N\,\|\,h_N\,\|\,b_N\big),
+\end{equation}
+where $\|$ denotes joining with a tab. Changing any byte of any file, adding,
+removing, or renaming a file changes $H$. The same function versions the 12 CPJUMP1
+files and each model snapshot directory. \code{verify\_manifest()} re-hashes and lists
+missing or changed files. The environment fingerprint records the Python version,
+platform, versions of key packages, SHA-256 of every lock file, the git commit and
+whether the tree was dirty, and the hash of the compiled C++ library. DVC, or an S3
+bucket holding the manifests, serves as the archive.
+
+\subsection{Dependency locking and containers}
+Five lock files in \fpath{requirements/lock/} cover the install profiles: \code{core},
+\code{dev}, \code{pipeline-cpu}, \code{pipeline-gpu} (adds PyTorch and Transformers),
+and \code{serve}. They are generated by \code{uv pip compile --universal
+--generate-hashes} for Python 3.11, and regenerated with
+\fpath{scripts/update_locks.sh}. \fpath{docker/Dockerfile} builds three targets from
+these locks: \code{pipeline-cpu}, \code{pipeline-gpu}, and \code{search}. The CPU
+image fails to build if the frozen benchmark files were altered.
+\fpath{docker/perturb-lm.def} turns the GPU image into an Apptainer image for Biowulf,
+run with \code{--nv} so it sees the GPU.
+
+\subsection{CI upgrades}
+\fpath{.github/workflows/extensions.yml} adds eight jobs:
+\begin{enumerate}[leftmargin=*]
+\item lint of all new modules;
+\item a lock-freshness check that regenerates the locks and fails on any difference;
+\item tests on Python 3.10, 3.11, and 3.12, each with the NumPy and the C++ backend;
+\item frozen-file checks;
+\item the C++ kernels under AddressSanitizer and UndefinedBehaviorSanitizer;
+\item native-library builds on Linux and macOS, uploaded as artifacts;
+\item a nightly synthetic end-to-end run, compared with a committed golden file by
+\fpath{scripts/check_golden.py} (tolerance $10^{-4}$), with the report and figures
+uploaded;
+\item container builds.
+\end{enumerate}
+The workflow has been written and syntax-checked but runs for the first time when the
+branch reaches GitHub.
+
+\subsection{Validation reports as a pipeline stage}
+When \code{"report": true} (the default), every matrix run ends by writing the figure
+catalog and a self-contained \fpath{validation_report.html} (figures embedded; print to
+PDF from a browser). Its sections are:
+\begin{enumerate}[leftmargin=*]
+\item scope;
+\item provenance: commit, environment, lock hashes, data and model manifests;
+\item results with Rubin-combined intervals and both coverages;
+\item paired comparisons with Holm counts;
+\item model-selection choices;
+\item every warning raised;
+\item figures;
+\item limitations;
+\item the pre-reporting checklist;
+\item a sign-off table (prepared by, independent reviewer, approved by).
+\end{enumerate}
+Synthetic runs carry a red banner.
+
+\subsection{Drift monitoring}
+For a new plate and a reference set of profiles, each feature $\ell$ gets
+\begin{equation}
+  \mathrm{SMD}_\ell=\frac{\bar y^{\text{new}}_\ell-\bar y^{\text{ref}}_\ell}{s^{\text{ref}}_\ell},\qquad
+  \mathrm{PSI}_\ell=\sum_{\beta=1}^{10}\big(p^{\text{new}}_{\ell\beta}-p^{\text{ref}}_{\ell\beta}\big)\ln\frac{p^{\text{new}}_{\ell\beta}}{p^{\text{ref}}_{\ell\beta}},
+\end{equation}
+where $\bar y_\ell$ and $s_\ell$ are means and the reference standard deviation, and
+$p_{\ell\beta}$ is the share of profiles in reference decile bin $\beta$ (floored at
+$10^{-6}$). A feature is flagged if $|\mathrm{SMD}_\ell|>0.5$ or
+$\mathrm{PSI}_\ell>0.25$. A plate is flagged if more than 10\% of its features are.
+These are conventions to calibrate on historical plates, not significance tests.
+
+%======================================================================
+\section{The search product}\label{sec:search}
+%======================================================================
+
+\paragraph{Index (offline).} From the indexed profiles: fit the preprocessing; compute
+each treatment's centroid $\bm c_t$ (Section~\ref{sec:centroid}); embed each
+profile's permitted text and fit the Bayesian bridge $\hat{\bm B}$ with its means
+$\bar{\bm x},\bar{\bm y}$ (Section~\ref{sec:niw}); store the identifier universe
+$\mathcal U$ (treatment, compound, SMILES, sequence, plate, and well identifiers of at
+least 4 characters). Everything is saved as NumPy arrays, CSV, and JSON. There are no
+pickles, so loading an index never executes code.
+
+\paragraph{Query (online).} For query text $q$:
+\begin{align}
+  \text{audit:}\quad & \text{refuse } q \text{ if } \exists\,u\in\mathcal U \text{ occurring in } q \text{ at word boundaries (case-folded)};\\
+  \text{predict:}\quad & \hat{\bm y}(q)=\big(\phi(q)-\bar{\bm x}\big)'\hat{\bm B}+\bar{\bm y};\\
+  \text{rank:}\quad & s_t(q)=\cosim\big(\hat{\bm y}(q),\bm c_t\big),\ \text{treatments sorted by } s_t(q).
+\end{align}
+The lexical mode ranks by TF-IDF cosine on permitted text, the benchmark reference.
+Morphology neighbours of treatment $t$ rank all $t'\neq t$ by $\cosim(\bm c_t,\bm c_{t'})$.
+The fingerprint of $t$ averages the entries of $\bm c_t$ within each compartment and
+feature-type group, for example \code{Cells\_AreaShape}.
+
+\paragraph{Safety and operations.}
+\begin{itemize}[leftmargin=*]
+\item The engine refuses to load if the encoder's identity differs from the index's.
+\item Queries are logged as SHA-256 hashes by default, with latency, refusals, and top results.
+\item The API (\code{GET /health}, \code{POST /search}, neighbours, fingerprint)
+requires \code{X-API-Key} when \code{PERTURB\_LM\_API\_KEY} is set, and answers HTTP
+422 for refused queries.
+\item The index holds $\mathcal U$, so it is private data.
+\end{itemize}
+Still needed for hosting: identity-provider authentication, per-tenant indexes, an
+approximate nearest-neighbour index beyond about $10^6$ treatments, rate limiting,
+deployment, dashboards, and on-call.
+
+\paragraph{On PySpark.} The CPJUMP1 tables are about 30\,MB, so Spark would add only
+overhead. Tables should be kept in Parquet. For single-cell JUMP data (terabytes), the
+order of preference is DuckDB or Polars, then Dask, then Spark only if a cluster is
+required.
+
+%======================================================================
+\section{Visualization catalog}\label{sec:viz}
+%======================================================================
+
+All figures are produced by \fpath{src/perturb_lm/viz/plots.py} into numbered
+subfolders of \fpath{plots/} (synthetic examples) or \fpath{<run>/plots/} (every real
+run), and are embedded in the validation report. The design rules are:
+\begin{itemize}[leftmargin=*]
+\item a fixed, colorblind-validated categorical order for bridges;
+\item gray shades for references;
+\item one axis per chart;
+\item sequential blue for magnitudes and diverging blue--red for similarities;
+\item a recessive grid, and a title that states the question.
+\end{itemize}
+
+\subsection*{1. Coverage vs.\ performance}
+Each point is (coverage, metric) for one mode, split, and seed: exact mAP against
+exact coverage, and nDCG@10 against graded coverage. It shows at a glance whether a
+method wins only on an easy, low-coverage test.
+\plotfig{01_coverage_performance_frontier/coverage_vs_performance.png}{1.0}{Coverage vs.\ performance (synthetic demo).}
+
+\subsection*{2. Do genes that read alike also look alike?}
+For $G$ genes let $\bm T_{gh}=\cosim(\bm e_g,\bm e_h)$ be text-embedding similarity
+and $\bm M_{gh}=\cosim(\bm m_g,\bm m_h)$ morphology-centroid similarity, where
+$\bm e_g$ is gene $g$'s text embedding and $\bm m_g$ its mean standardized
+morphology. The Mantel statistic is the Pearson correlation over the upper triangle,
+$r=\operatorname{corr}\big(\{\bm T_{gh}\}_{g<h},\{\bm M_{gh}\}_{g<h}\big)$. Its
+permutation p-value is $(1+\#\{\pi: r_\pi\ge r\})/(1+P)$, where $r_\pi$ recomputes
+$r$ after permuting the gene labels of $\bm T$ jointly by rows and columns, over $P$
+random permutations. A high $r$ means a text-to-morphology bridge is possible in
+principle. This is the most direct test of the project's premise.
+\plotfig{02_text_morphology_similarity/text_vs_morphology_similarity.png}{1.0}{Text vs.\ morphology similarity with Mantel test (synthetic demo).}
+
+\subsection*{3. Where does the right answer land?}
+With one relevant treatment, $\mathrm{AP}_q=1/\rho_q^{\text{pess}}$, where
+$\rho_q^{\text{pess}}$ is the target's rank counting ties pessimistically
+(Proposition~\ref{prop:ap}). The figure plots the empirical cumulative distribution
+of $\rho_q^{\text{pess}}=1/\mathrm{AP}_q$ on a log scale, one curve per mode.
+\plotfig{03_target_rank_distribution/target_rank_fake_held_out_plate_seed_0.png}{1.0}{Rank of the correct treatment, held-out plates, seed 0 (synthetic demo).}
+
+\subsection*{4. Paired differences with combined uncertainty}
+A forest plot of $\bar\Delta$ with Rubin-combined intervals
+(Section~\ref{sec:uncertainty}) against each reference. Diamonds mark differences that
+are Holm-significant in a majority of seeds. There is one panel per split; the
+centroid reference exists only under held-out plates.
+\plotfig{04_forest_paired_differences/paired_differences_vs_train_treatment_centroid_morphology.png}{0.7}{Paired differences vs.\ the treatment centroid (synthetic demo).}
+
+\subsection*{5. Which genes are recoverable?}
+Per-gene mean AP of the best bridge minus TF-IDF, sorted. It points biologists to
+the genes (and, with annotations, pathways) where morphology carries the signal.
+\plotfig{05_per_gene_waterfall/per_gene_fake_held_out_gene_seed_0.png}{1.0}{Per-gene differences, held-out genes (synthetic demo).}
+
+\subsection*{6. Plate maps}
+Per-query AP placed at its well on the $16\times24$ layout of each test plate.
+Stripes, edges, or corners reveal acquisition artefacts that averages hide.
+\plotfig{06_plate_map_heatmaps/plate_maps_fake_held_out_plate_seed_0.png}{1.0}{Plate maps, held-out plates (synthetic demo).}
+
+\subsection*{7. What is ranked first?}
+Mutually exclusive shares of each mode's top-1 treatment: correct, a same-gene
+sibling, same plate (must be zero under the strict filter), or unrelated.
+\plotfig{07_leakage_breakdown/top1_breakdown_fake_held_out_plate_seed_0.png}{0.85}{Top-1 breakdown, held-out plates (synthetic demo).}
+
+\subsection*{8. Model selection}
+The Bayesian evidence curve $\log p(\tilde{\bm Y}\mid\lambda)$ over the grid with
+$\hat\lambda$ marked, and one chart per tuned bridge showing the inner
+cross-validated objective $J(\vartheta)$ for every configuration.
+\plotfig{08_model_selection/bayesian_evidence_fake_held_out_plate_seed_0.png}{0.8}{Evidence curve, held-out plates (synthetic demo).}
+
+%======================================================================
+\section{Streamlit query explorer}\label{sec:explorer}
+%======================================================================
+
+\fpath{prototype/query_explorer.py} opens a search index (the synthetic demo index by
+default). A user types a description, chooses morphology or lexical ranking, and gets:
+\begin{itemize}[leftmargin=*]
+\item ranked treatments with scores;
+\item a chosen treatment's morphology fingerprint by compartment and feature type;
+\item its nearest morphology neighbours;
+\item the latest validation run's headline numbers, with the report available to download.
+\end{itemize}
+Leaky queries are refused with the reason. Run it with
+\code{streamlit run prototype/query\_explorer.py} after
+\code{python scripts/run\_demo\_pipeline.py}.
+\plotfig{09_query_explorer/query_explorer.png}{1.0}{The query explorer on the synthetic demo index.}
+
+%======================================================================
+\section{Summary of what was added in the final round}\label{sec:final-summary}
+%======================================================================
+
+{\small
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.33\textwidth}>{\raggedright\arraybackslash}p{0.59\textwidth}}
+\toprule
+Addition & Files \\
+\midrule
+\endhead
+Experiment tracking (local, MLflow) & \fpath{src/perturb_lm/ops/tracking.py} \\ \addlinespace[2pt]
+Data/model versioning, environment fingerprint & \fpath{src/perturb_lm/ops/versioning.py} \\ \addlinespace[2pt]
+Drift monitoring & \fpath{src/perturb_lm/ops/drift.py} \\ \addlinespace[2pt]
+Validation report stage & \fpath{src/perturb_lm/ops/report.py}; hooked into \fpath{phase3c_matrix.py} \\ \addlinespace[2pt]
+Figure library and catalog & \fpath{src/perturb_lm/viz/plots.py}; \fpath{plots/} (9 subfolders) \\ \addlinespace[2pt]
+Synthetic CPJUMP1-shaped demo world & \fpath{src/perturb_lm/demo.py}; \fpath{scripts/run_demo_pipeline.py}; \fpath{configs/extensions/demo_synthetic.json}, \fpath{demo_ci.json} \\ \addlinespace[2pt]
+Search product & \fpath{src/perturb_lm/search/} (\fpath{index.py}, \fpath{engine.py}, \fpath{api.py}); \fpath{scripts/serve_search.py} \\ \addlinespace[2pt]
+Streamlit query explorer & \fpath{prototype/query_explorer.py} \\ \addlinespace[2pt]
+Dependency locks & \fpath{requirements/lock/*.txt}; \fpath{scripts/update_locks.sh} \\ \addlinespace[2pt]
+Containers & \fpath{docker/Dockerfile}, \fpath{docker/perturb-lm.def}, \fpath{docker/compose.search.yml}, \fpath{.dockerignore} \\ \addlinespace[2pt]
+CI upgrades & \fpath{.github/workflows/extensions.yml}; \fpath{scripts/check_golden.py}; \fpath{tests/golden/demo_ci_headline.csv} \\ \addlinespace[2pt]
+Optional extras & \fpath{pyproject.toml}: \code{viz}, \code{serve}, \code{tracking} \\ \addlinespace[2pt]
+Documentation & \fpath{docs/PRODUCTION_DIRECTION.md}, \fpath{docs/OPERATIONS.md}, \fpath{docs/VISUALIZATION_GUIDE.md}, this Part~II \\ \addlinespace[2pt]
+Tests & \fpath{tests/test_ops.py}, \fpath{tests/test_search.py}, \fpath{tests/test_viz_report.py} \\
+\bottomrule
+\end{longtable}}
+
+\paragraph{What has and has not been exercised.} Tracking (local and MLflow), versioning,
+drift, the report stage, all figures, the search engine and API, and the explorer
+ran end to end on synthetic data in a cloud workspace, and the test suite passes.
+Three things have not run yet and need a first pass:
+\begin{itemize}[leftmargin=*]
+\item the GitHub Actions workflow, which needs a push to GitHub;
+\item the container builds, which need Docker;
+\item anything on Biowulf or on the real CPJUMP1 files.
+\end{itemize}
+
+
+%======================================================================
+\section{Complete record of the work}\label{sec:record}
+%======================================================================
+
+The project moved through four rounds. Nothing in the checksum-frozen Benchmark~V2
+files changed in any of them.
+
+\paragraph{Starting point.} Before any of this work, the repository asked whether
+frozen biomedical language models retrieve Cell Painting morphology better than an
+identifier-stripped lexical control. On the strict held-out-plate test the answer was
+no: TF-IDF scored mAP $0.157$, projected BiomedBERT $0.033$, on 180 of 1{,}079
+evaluable queries. MedCPT, BioLORD-2023, and CellCLIP did not change the ranking.
+PLS, CCA, and a contrastive network were implemented but had never been run under the
+strict rules.
+
+{\small
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.17\textwidth}>{\raggedright\arraybackslash}p{0.75\textwidth}}
+\toprule
+Round & What was done \\
+\midrule
+\endhead
+1. Review & Read the paper and code. Found that TF-IDF compares candidate \emph{metadata}, not morphology (Section~\ref{sec:tfidf}); that mAP here equals a pessimistic reciprocal rank (Proposition~\ref{prop:ap}); and that several planned methods were built but unused. \\ \addlinespace[2pt]
+2. Strict extensions & Treatment and text centroid references (Section~\ref{sec:centroid}); Bayesian Normal--Inverse-Wishart projection with marginal-likelihood tightness (Section~\ref{sec:niw}); PLS, CCA, contrastive, and gradient-boosted bridges (Sections~\ref{sec:plscca}--\ref{sec:gbm}); held-out-gene split (Section~\ref{sec:gene}); $200{,}000$-draw and treatment-cluster bootstrap (Section~\ref{sec:bootstrap}); C++ kernels with NumPy twins (Section~\ref{sec:cpp}); follow-up proposals. \\ \addlinespace[2pt]
+3. Run-ready & Nested grouped tuning (Section~\ref{sec:tuning}); graded relevance with nDCG (Section~\ref{sec:graded}); bootstrap p-values, Holm adjustment, Rubin's rules (Section~\ref{sec:uncertainty}); run matrix with preflight, embedding cache, resumable cells, and a Slurm script; Biowulf runbook (Section~\ref{sec:runbook}). \\ \addlinespace[2pt]
+4. Production & Agreed direction (Section~\ref{sec:direction}); experiment tracking, data/model versioning, environment fingerprints, drift monitoring, lock files, containers, CI upgrades, validation-report stage (Section~\ref{sec:productionalized}); search product prototype (Section~\ref{sec:search}); figure catalog (Section~\ref{sec:viz}); Streamlit explorer (Section~\ref{sec:explorer}); synthetic demo world; this documentation. \\
+\bottomrule
+\end{longtable}}
+
+\paragraph{Verification status.}
+\begin{itemize}[leftmargin=*]
+\item \emph{Verified here:} every new module has tests (91 new tests; the full
+suite passes apart from two installation-dependent tests that also fail on the
+untouched \code{main}).
+\item \emph{Exact equivalence:} the five historical modes give identical per-query
+results through the new runner; the C++ and NumPy kernels equal the frozen scorer
+exactly, ties included.
+\item \emph{Synthetic only:} the full pipeline ran end to end on synthetic data,
+including tracking, versioning, report, figures, search index, API, and explorer.
+\item \emph{Not yet run:} GitHub Actions, container builds, Biowulf, and the real
+CPJUMP1 files.
+\end{itemize}
+
+%======================================================================
+\section{Next steps for future development}\label{sec:next}
+%======================================================================
+
+\subsection*{Immediate (the next few weeks)}
+\begin{enumerate}[leftmargin=*]
+\item \textbf{Merge.} Pull the branch from the bundle, open a pull request, and let the
+new CI run for the first time. Expect small fixes (runner images, the macOS compiler,
+the container build). Review priorities for the repository owner: the frozen-file
+safety, the extended runner's equivalence test, and the claims language.
+\item \textbf{Ownership and licensing.} A short written agreement on ownership,
+license, and contribution credit, before any product work is shared outside the team.
+\item \textbf{First real Biowulf run.} Stage data and snapshots, run preflight and the
+smoke run (TF-IDF must reproduce $0.157407$), submit the matrix, complete the
+report's checklist and sign-off. This produces the project's first answer on
+held-out genes and on the new bridges.
+\item \textbf{Write up the result, positive or negative.} A methods note built from
+this document and the validation report. A rigorous negative result is publishable and
+useful.
+\end{enumerate}
+
+\subsection*{Scientific (next one to three months)}
+\begin{enumerate}[leftmargin=*,resume]
+\item \textbf{Real biological descriptions.} Fill \code{M1\_BIOLOGICAL\_CONTEXT} from
+Gene Ontology, UniProt, and Reactome with provenance, strip identities, and evaluate
+under held-out genes with TF-IDF-on-descriptions as the lexical control. This decides
+the search-product gate.
+\item \textbf{Coverage by design.} Choose test plates so each test treatment appears on
+at least two of them; add leave-one-plate-out; report metric--coverage curves.
+\item \textbf{Two-way clustering and nulls.} Gene $\times$ plate cluster bootstrap and
+permutation nulls for mAP given the number of positives.
+\item \textbf{Second dataset.} RxRx1 or RxRx19a (loaders exist), or other JUMP batches,
+to test transfer across cell lines and laboratories; enable the held-out-batch split.
+\item \textbf{Richer relevance.} Pathway-level graded relevance from curated annotations;
+report sensitivity to the gene gain $\omega_g$.
+\item \textbf{Feature-specific shrinkage.} A non-conjugate hierarchical prior with
+per-feature tightness (Gibbs sampling), compared with the conjugate projection.
+\item \textbf{Single-cell distributions.} Wasserstein comparisons between wells' cell
+distributions instead of well means, using the C++ kernel pattern.
+\end{enumerate}
+
+\subsection*{Engineering (alongside)}
+\begin{enumerate}[leftmargin=*,resume]
+\item \textbf{Shared infrastructure.} An MLflow server with a database back end, a DVC or
+S3 remote for data manifests, and a container registry with tagged images per commit.
+\item \textbf{Workflow orchestration.} Port the matrix stages to Snakemake or Nextflow for
+per-stage caching and Slurm-native scheduling.
+\item \textbf{Packaging.} Ship the C++ kernel inside wheels (scikit-build-core or
+cibuildwheel) so users need no compiler; lock files for Python 3.10 and 3.12.
+\item \textbf{Faster scoring at scale.} Batch the scorer to avoid the full
+queries $\times$ candidates matrix; add approximate nearest-neighbour search for large
+indexes.
+\end{enumerate}
+
+\subsection*{Product (after the decision gate)}
+\begin{enumerate}[leftmargin=*,resume]
+\item \textbf{Benchmark track (B).} Submission format (encoder snapshot plus config),
+hosted scoring in containers, a leaderboard page in the existing Next.js app.
+\item \textbf{Validation toolkit track (A).} Package the report as a template for
+customer data; one pilot validation for a partner team.
+\item \textbf{Search track (C), only if the gate passes.} Identity-provider
+authentication, per-tenant indexes, scaled vector search, rate limiting, deployment,
+monitoring dashboards, and a pilot on one laboratory's own screen.
+\end{enumerate}
+
+%======================================================================
+\section{What is and is not claimed}\label{sec:claims}
+%======================================================================
+
+\begin{itemize}[leftmargin=*]
+\item Everything here is code plus synthetic tests. No CPJUMP1 number has been
+produced with the new modes.
+\item The centroid modes are references for interpreting other modes, not
+retrieval systems.
+\item Tuning, graded relevance, and the uncertainty machinery change how
+results are measured and reported. They do not by themselves make any method
+better or worse.
+\item A better score for a bridge under held-out-plate does not establish
+biological language understanding, because query texts are seen in training
+(Proposition~\ref{prop:centroid}). Held-out-gene with real biological
+descriptions is the condition designed to test that.
+\end{itemize}
+
+%======================================================================
+\begin{thebibliography}{99}
+\bibitem{banbura2010} M.~Ba\'nbura, D.~Giannone, L.~Reichlin (2010).
+Large Bayesian vector auto regressions. \emph{Journal of Applied Econometrics} 25(1), 71--92.
+\bibitem{blackman2021} D.~Blackman, S.~Vigna (2021). Scrambled linear
+pseudorandom number generators. \emph{ACM Transactions on Mathematical Software} 47(4), 1--32.
+\bibitem{glp2015} D.~Giannone, M.~Lenza, G.~E.~Primiceri (2015). Prior
+selection for vector autoregressions. \emph{Review of Economics and Statistics} 97(2), 436--451.
+\bibitem{gupta2000} A.~K.~Gupta, D.~K.~Nagar (2000). \emph{Matrix Variate
+Distributions}. Chapman \& Hall/CRC.
+\bibitem{kadiyala1997} K.~R.~Kadiyala, S.~Karlsson (1997). Numerical methods
+for estimation and inference in Bayesian VAR-models. \emph{Journal of Applied Econometrics} 12(2), 99--132.
+\bibitem{ke2017} G.~Ke et al.\ (2017). LightGBM: A highly efficient gradient
+boosting decision tree. \emph{Advances in Neural Information Processing Systems} 30.
+\bibitem{khosla2020} P.~Khosla et al.\ (2020). Supervised contrastive
+learning. \emph{Advances in Neural Information Processing Systems} 33.
+\bibitem{lemire2019} D.~Lemire (2019). Fast random integer generation in an
+interval. \emph{ACM Transactions on Modeling and Computer Simulation} 29(1), 1--12.
+\bibitem{litterman1986} R.~B.~Litterman (1986). Forecasting with Bayesian
+vector autoregressions: five years of experience. \emph{Journal of Business \& Economic Statistics} 4(1), 25--38.
+\bibitem{holm1979} S.~Holm (1979). A simple sequentially rejective multiple
+test procedure. \emph{Scandinavian Journal of Statistics} 6(2), 65--70.
+\bibitem{jarvelin2002} K.~J\"arvelin, J.~Kek\"al\"ainen (2002). Cumulated
+gain-based evaluation of IR techniques. \emph{ACM Transactions on Information Systems} 20(4), 422--446.
+\bibitem{rubin1987} D.~B.~Rubin (1987). \emph{Multiple Imputation for
+Nonresponse in Surveys}. Wiley.
+\bibitem{oord2018} A.~van~den~Oord, Y.~Li, O.~Vinyals (2018). Representation
+learning with contrastive predictive coding. arXiv:1807.03748.
+\end{thebibliography}
+
+\end{document}
