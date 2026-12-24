@@ -212,10 +212,12 @@ def _summarize(per_query: pd.DataFrame) -> pd.DataFrame:
     rows = []
     for mode, group in per_query.groupby("mode", sort=False):
         scored = group[group["scored"]].set_index("query_id")
-        common = scored.join(
+        common = scored.merge(
             reference.loc[reference["scored"], ["average_precision"]],
             how="inner",
-            rsuffix="_tfidf",
+            left_index=True,
+            right_index=True,
+            suffixes=("", "_tfidf"),
             validate="one_to_one",
         )
         rows.append({
