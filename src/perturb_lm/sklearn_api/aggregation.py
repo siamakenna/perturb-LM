@@ -71,8 +71,12 @@ def aggregate_results(
                 raise ValueError("Baseline requires one row per query ID")
             if set(per_query.query_id) != set(baseline.query_id):
                 raise ValueError("Baseline and candidate query populations differ")
-            paired = per_query.set_index("query_id").join(
-                baseline.set_index("query_id"), lsuffix="", rsuffix="_baseline", how="inner"
+            paired = per_query.set_index("query_id").merge(
+                baseline.set_index("query_id"),
+                how="inner",
+                left_index=True,
+                right_index=True,
+                suffixes=("", "_baseline"),
             )
             eligible = (
                 paired.evaluable
