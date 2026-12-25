@@ -110,3 +110,40 @@ def test_matching_requires_correct_private_intermediate_hashes(tmp_path):
     (tmp_path / "scores.npz").write_bytes(b"changed")
     with pytest.raises(ValueError, match="digest"):
         audit.verify_language(tmp_path, True)
+
+
+def test_denominators_and_cross_fold_well_membership():
+    metadata = [(str(j), "toy", "toy", f"guide{j}", "Query guides") for j in range(2)]
+    folds, raw, rows = [], {}, []
+    held = audit.fold("toy")
+    for i in range(5):
+        raw.update(
+            {
+                f"{i}tr": np.full(2, i != held),
+                f"{i}te": np.full(2, i == held),
+                f"{i}ct": np.zeros(2, dtype=bool),
+            }
+        )
+        labels = ["toy", "toy"] if i == held else []
+        folds.append(dict(fold=i, train=["toy"] if i != held else [], q=labels[:1], labels=labels))
+        rows.append(
+            dict(
+                fold=i,
+                train_genes=int(i != held),
+                train_wells=2 * int(i != held),
+                train_controls=0,
+                candidate_genes=int(i == held),
+                query_genes=int(i == held),
+                gallery_guides=len(labels),
+                test_experiments=int(i == held),
+            )
+        )
+    ap = [dict(fold=held, gallery=2, gene="toy", positives=2)]
+    audit.verify_support(folds, raw, metadata, rows, ap)
+    with pytest.raises(ValueError, match="denominator"):
+        audit.verify_support(folds, raw, metadata, rows, [dict(ap[0], positives=1)])
+    with pytest.raises(ValueError, match="count mismatch"):
+        audit.verify_support(folds, raw, metadata, [*rows[:4], dict(rows[4], train_wells=99)], ap)
+    raw[f"{(held + 1) % 5}tr"][0] = False
+    with pytest.raises(ValueError, match="membership"):
+        audit.verify_support(folds, raw, metadata, rows, ap)

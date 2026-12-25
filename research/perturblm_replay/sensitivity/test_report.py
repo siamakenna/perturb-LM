@@ -42,6 +42,16 @@ def tables(tmp_path, monkeypatch):
         f"15\t{report.FACTORS}\tall\tstrict\tfunction\t6\t6\t0.4\t0.3\t0.1\n"
         f"31\t{report.FACTORS}+experiment_set\tall\tstrict\tfunction\t6\t6\t0.4\t0.5\t-0.1\n"
     )
+    with (root / "designs.tsv").open("a") as handle:
+        for method, score, gap in (
+            ("function", 0.7123456789123456, -0.06),
+            ("length", 0.2, 0),
+            ("constant", 0.3, 0),
+        ):
+            handle.write(
+                f"31\t{report.FACTORS}+experiment_set\tall\tall\t{method}\t10\t6\t"
+                f"{score}\t{score - gap}\t{gap}\n"
+            )
     return root
 
 
@@ -76,6 +86,9 @@ def test_report_is_deterministic_aggregate_only(tables, tmp_path):
         ("deletions.tsv", "\t8\t0.4", "\t7\t0.4"),
         ("designs.tsv", "6\t6\t0.4\t0.5", "5\t5\t0.4\t0.5"),
         ("designs.tsv", "-0.1", "0.1"),
+        ("designs.tsv", "constant\t10\t6", "constant\t10\t5"),
+        ("designs.tsv", "length\t10\t6\t0.2", "length\t10\t6\t0.7"),
+        ("designs.tsv", "0.5\t-0.1", "0.6\t-0.2"),
     ],
 )
 def test_inconsistent_inputs_fail_before_writing(tables, name, old, new):

@@ -16,7 +16,7 @@ Set `DATA`, `PRIVATE` and `HGNC` to the authorized local data root, private work
 python research/perturblm_replay/sensitivity/run.py \
   --data-root "$DATA" --language "$PRIVATE/language" \
   --hgnc "$HGNC" --out "$PRIVATE/sensitivity"
-python -m pytest -q research/perturblm_replay/sensitivity/test_sensitivity.py
+python -B -m pytest -p no:cacheprovider -q research/perturblm_replay/sensitivity/test_sensitivity.py
 ```
 
 Add `--matching-only` to omit the training exclusions. The matching check uses the private pilot score matrices and annotation worklist. The full check also requires the private pilot file `profile_cache.npz`. Do not commit, transfer or publish the inputs, pilot intermediates or generated directories. The tests use invented fixtures only.
@@ -41,3 +41,73 @@ The group condition removes all training genes sharing a direct HGNC group with 
 Both analyses refit the training vocabulary, function ridge, length ridge and mean-profile control. The training-control normalization, gallery profiles, target set and scoring rules stay fixed. Comparison arms delete the same number of genes in each fold using ascending SHA-256 order of `plm-purge-v1|SEED|FOLD|GENE` with seeds 20261231, 20261232 and 20261233. Chance removal of a flagged gene is allowed. These controls match only training counts.
 
 Use the [figure and aggregate report](REPORT.md) to inspect the fixed populations after the full refits complete.
+
+## Source support and fold influence
+
+After a full run, use this optional audit to check the matching comparison and
+the stability of the training exclusions. It reuses the fixed scores and refits.
+It writes a separate aggregate `summary.json` without changing earlier results.
+
+```sh
+python research/perturblm_replay/sensitivity/robustness.py \
+  --data-root "$DATA" --language "$PRIVATE/language" \
+  --hgnc "$DATA/hgnc_complete_set.txt" --root "$PRIVATE/sensitivity" \
+  --out "$PRIVATE/robustness"
+python -B -m pytest -p no:cacheprovider -q research/perturblm_replay/sensitivity
+```
+
+### Three comparisons on the same targets
+
+All three designs report function mAP on the targets movable under mask 31.
+The first and last reproduce the original assignment expectations. The middle
+one separates the change in available source rows from the change in matching
+within those rows.
+
+| Output | Allowed score rows | Matching within fold |
+| --- | --- | --- |
+| `four_factors` | All rows in a contributing block | Mask 15 |
+| `four_factors_strict_sources` | Only rows from the displayed targets | Mask 15 |
+| `five_factors` | Only rows from the displayed targets | Mask 31 |
+
+The expected outside and self fractions are probabilities for a uniformly
+selected displayed target under independent uniform bijections within blocks.
+The main comparison includes self-assignments. As a separate diagnostic,
+`mean_without_self_assignments` averages each target over the other rows in
+its block. This is the mean under uniform permutations with no fixed points
+within each contributing block. Small blocks can leave very few alternatives.
+
+`assignment_sd` measures the spread of reassigned mAP conditional on the
+observed score matrices. To calculate it, zero columns outside the displayed
+subset, then subtract row and column means and add the grand mean within each
+square block. For a block of size *m*, its assignment sum has variance equal
+to the sum of squared centered entries divided by *m − 1*.
+Sum independent block variances, take the square root and divide by the
+displayed target count. This uses the deterministic-array case of
+[Chen and Fang, equation 1.2](https://arxiv.org/pdf/1111.3159#page=2).
+The dispersion excludes sampling, refitting and acquisition uncertainty.
+Matching on measured factors alone cannot establish the exchangeability
+needed for permutation inference, as discussed by
+[Winkler et al.](https://pubmed.ncbi.nlm.nih.gov/26074200/).
+
+### Influence of individual folds and controls
+
+For each contrast, `pooled` weights targets equally. The two `omit_one`
+fields give the extrema when each held-out fold's contribution is excluded
+in turn, reweighting by remaining target count. Fits, redactions, galleries
+and matching blocks stay fixed. These ranges describe influence only.
+Overlapping training sets make naive independent-fold confidence intervals
+unreliable. See [Bengio and Grandvalet](https://jmlr.org/papers/v5/grandvalet04a.html).
+
+For each removal, the audit subtracts the full fit, the mean size control
+and each individual size control in ascending seed order. All contrasts use
+function mAP. The two wording subsets partition the scored targets before
+any deletion. Wording and group overlap can coincide. Count matching leaves
+training composition uncontrolled, and three seeds provide limited coverage.
+Avoid attributing any change to a unique cause or generalizing beyond the
+scored targets.
+
+The audit also writes `robustness.svg`. All three rows share a linear mAP
+scale centered at zero. Dots give pooled gaps and capped lines span the
+estimates obtained by omitting each evaluation fold once. The target set
+is common to the three designs. Source counts refer to contributing blocks.
+The ranges describe fixed-fit sensitivity and carry no confidence level.

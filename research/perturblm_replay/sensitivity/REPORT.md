@@ -7,7 +7,7 @@ destination outside the checkout and the input directory.
 ```sh
 python research/perturblm_replay/sensitivity/report.py \
   --root "$PRIVATE/sensitivity" --out "$PRIVATE/diagnostics"
-python -m pytest -q research/perturblm_replay/sensitivity/test_report.py
+python -B -m pytest -p no:cacheprovider -q research/perturblm_replay/sensitivity/test_report.py
 ```
 
 The standard-library renderer requires a full-run marker in `completed.json`

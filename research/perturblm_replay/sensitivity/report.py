@@ -93,6 +93,17 @@ def collect(root):
         expected, gap = score(row["exact_expectation"]), float(row["gap"])
         check(abs(observed - expected - gap) <= 1e-12, "Inconsistent assignment gap")
         fixed[name] = {"exact_expectation": expected, "gap": gap}
+    # At mask 31, every target outside the strict subset is a singleton.
+    # Its individual observed-minus-expected gap must therefore be zero.
+    for model in MODELS:
+        row = single(designs, mask="31", population="all", method=model)
+        check(int(row["n"]) == total and int(row["swappable"]) == fixed["n"], "Support mismatch")
+        observed = score(row["observed"])
+        check(abs(overall["full"][model] - observed) <= 1e-12, "Different baseline fits")
+        if model == "function":
+            pooled_gap = observed - score(row["exact_expectation"])
+            contribution = fixed["n"] / total * fixed["with_experiment"]["gap"]
+            check(abs(pooled_gap - contribution) <= 1e-12, "Inconsistent singleton contribution")
     return {"all": overall, "wording_overlap": overlap, "assignment": fixed}
 
 

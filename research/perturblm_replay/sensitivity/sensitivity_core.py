@@ -13,12 +13,13 @@ from itertools import combinations
 from pathlib import Path
 
 import numpy as np
-from perturb_lm.engineering.replay_paths import private_path
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import Ridge
 from sklearn.metrics import average_precision_score
 from sklearn.metrics.pairwise import cosine_similarity
 from threadpoolctl import threadpool_limits
+
+from perturb_lm.engineering.replay_paths import private_path
 
 HGNC_SHA = "fc4222387a3a348f28f535ceb61155ac4924812ce980af51b7a36c9db09a2165"
 RX_SHA = "0f69ea7d2122c0c2ccace20a34fc70f0fec11a06cc4fca5eed550c0bc6985913"
@@ -176,6 +177,47 @@ def checked_fold(i, meta, raw, text, groups, stored):
     return dict(fold=i, q=q, labels=labels, train=sorted(train), factors=factors, ap=matrices)
 
 
+def verify_support(folds, raw, metadata, fold_rows, ap_rows):
+    """Check membership, counts and positive denominators independently of stored AP."""
+    # Any participating well occurs in several training folds. Infer its use
+    # from their union and enforce the split rule in every individual fold.
+    used = np.logical_or.reduce([raw[f"{i}{k}"] for i in range(5) for k in ("tr", "te", "ct")])
+    ids = np.flatnonzero(used)
+    experiment = np.array([fold(metadata[j][2]) for j in ids])
+    gene = np.array([fold(metadata[j][1]) for j in ids])
+    control = np.array([metadata[j][4] == "Intron controls" for j in ids])
+    sizes = {int(r["fold"]): r for r in fold_rows}
+    require(len(fold_rows) == len(sizes) == len(folds), "Missing or duplicate fold counts")
+    counts = {}
+    for f in folds:
+        i = f["fold"]
+        tr, te, ct = (raw[f"{i}{k}"][ids] for k in ("tr", "te", "ct"))
+        require(
+            np.array_equal(tr, ~control & (experiment != i) & (gene != i))
+            and np.array_equal(te, ~control & (experiment == i) & (gene == i))
+            and np.array_equal(ct, control & (experiment != i)),
+            "Inconsistent cross-fold well membership",
+        )
+        counts[i] = Counter(f["labels"])
+        expected = dict(
+            train_genes=len(f["train"]),
+            train_wells=int(tr.sum()),
+            train_controls=int(ct.sum()),
+            candidate_genes=len(f["q"]),
+            query_genes=len(f["q"]),
+            gallery_guides=len(f["labels"]),
+            test_experiments=len({metadata[j][2] for j in ids[te]}),
+        )
+        require(all(int(sizes[i][k]) == v for k, v in expected.items()), "Fold count mismatch")
+    for row in ap_rows:
+        i = int(row["fold"])
+        require(
+            int(row["gallery"]) == len(folds[i]["labels"])
+            and int(row["positives"]) == counts[i][row["gene"]],
+            "AP denominator mismatch",
+        )
+
+
 def load_inputs(rx, language, text, groups):
     verify(rx, RX_SHA)
     keys = ("well_id", "gene", "experiment_name", "treatment", "well_type_label")
@@ -188,6 +230,7 @@ def load_inputs(rx, language, text, groups):
         raw = dict(f)
     folds = [checked_fold(i, meta, raw, text, groups, stored) for i in range(5)]
     require([len(f["q"]) for f in folds] == [59, 27, 49, 26, 51], "Pilot support changed")
+    verify_support(folds, raw, meta, list(rows(language / "folds.csv")), records)
     return folds, raw
 
 
