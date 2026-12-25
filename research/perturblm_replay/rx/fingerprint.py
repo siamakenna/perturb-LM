@@ -10,8 +10,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from compare import ENDPOINTS, METHODS, SETTINGS, check_language, load_precision
-from perturb_lm.engineering.replay_paths import private_path
 from rx_common import require
+
+from perturb_lm.engineering.replay_paths import private_path
 
 FORMAT = "perturblm-replay-f64le-v1"
 
@@ -20,6 +21,13 @@ def fingerprint(*arrays):
     """Frame each shape and missingness mask, then hash little-endian C-order values."""
     h = hashlib.sha256(FORMAT.encode("ascii"))
     for values in arrays:
+        values = np.asarray(values)
+        require(values.dtype.kind in "fiu" and values.itemsize <= 8, "Unexpected numeric type")
+        if values.dtype.kind in "iu" and values.size:
+            require(
+                int(values.min()) >= -(2**53) and int(values.max()) <= 2**53,
+                "Integer outside the exact binary64 range",
+            )
         values = np.asarray(values, dtype="<f8", order="C")
         require(not np.isinf(values).any(), "Infinite value")
         valid = ~np.isnan(values)

@@ -6,7 +6,7 @@ This exploratory audit accompanies issues [#30](https://github.com/siamakenna/pe
 
 ## Run
 
-Prepare the [replay environment](../perturblm_replay/README.md) and its `DATA` and `PRIVATE` directories. The first command below retrieves the public profiles if they are missing. Omit `--fetch` to verify existing files offline. Use a fresh output path and leave Python assertion checks enabled.
+Prepare the [replay environment](../perturblm_replay/README.md) and its `DATA` and `PRIVATE` directories. The input checker retrieves missing public profiles when given `--fetch`. Omit `--fetch` to verify existing files offline. Use a fresh output path and leave Python assertion checks enabled.
 
 ```bash
 D=research/strict_support_audit
@@ -17,11 +17,18 @@ python "$D/census.py" "$DATA/cp" "$PRIVATE/support"
 
 A CP-only environment with the same private root and `export PYTHONPATH="$PWD/src"` can use Python 3.12, `python -m pip install -r "$D/requirements.txt"` and `python "$D/fetch.py" "$DATA/cp"` with curl. This alternative checks 12 public Git LFS pointers at their pinned revision. Both routes check hashes before scoring.
 
-## Method
+## What is scored
 
-- A DuckDB join finds exact treatment labels on different plates and at different well addresses. Each three-plate test set forms its own gallery. Every treatment has a single verified metadata tuple. Scoring one vector per eligible label is equivalent to max pooling its identical well scores.
-- M0 fits unigram and bigram TF-IDF on both copies of the test roster. The training-only variant fits on training wells and assigns zero similarity to zero vectors. The opaque-code control consistently replaces the gene field. Gene-only scoring retains the standard empty-text fallback.
-- M0 average precision is checked per supported query against scikit-learn. Ties include all labels at the positive threshold. Random ordering uses the harmonic-number expectation. An all-tied gallery gives the reciprocal candidate count.
-- Unsupported groups have no mAP. Control and treatment rows use the full gallery. The same wells can occur in many assignments, so these assignments are dependent.
+Each assignment holds out three plates and uses those plates as the gallery. A DuckDB join finds exact-label matches on a different plate and at a different well address. An independent count checks eligibility for **every** well, including those the join omits. Within each label, subtract the number of wells on the query plate and the number at the query address from the total, then add one because both counts included the query. A positive count makes the query evaluable.
 
-Read `summary.json` for aggregate support and the fixed historical comparison. Keep `assignments.csv` and `local_checks.npz` private. The [grouped analysis](../perturblm_replay/cp/README.md) uses measured morphology and a different population.
+The gallery represents **metadata**. Each exact label has a single verified metadata tuple. After both exclusions, a label is admissible if at least one of its wells remains. All its wells have identical lexical scores, so scoring one vector per admissible label gives the same maximum as pooling its wells. The control and treatment strata use this same full gallery.
+
+The one positive label contributes [average precision](https://scikit-learn.org/1.7/modules/generated/sklearn.metrics.average_precision_score.html) equal to 1 divided by the number of labels at or above its score, including ties. The runner checks M0 against scikit-learn for every supported query. For *n* admissible labels, a uniform random ordering has expected AP equal to the harmonic number *Hₙ* divided by *n*. An all-tied gallery gives 1/*n*.
+
+## Reading the sensitivity checks
+
+- M0 fits word unigrams and bigrams on both copies of the held-out roster, one for queries and one for candidates. This exposes the test vocabulary and document frequencies. The [default tokenizer](https://scikit-learn.org/1.7/modules/generated/sklearn.feature_extraction.text.TfidfVectorizer.html) drops single-character words. The training-only variant fits on the other nine plates. A zero vector receives zero similarity to every candidate.
+- The opaque code consistently renames each observed gene on both sides of retrieval. It preserves identity matches. The runner requires identical M0 and coded AP for every supported query. Removing the gene field tests a different question. The gene-only control uses the standard fallback text when no usable gene remains.
+- `fixed_set_label_mAP` averages over supported **query wells**, with one candidate score per label. Labels represented by more supported queries carry more weight. A stratum without a positive has undefined mAP. The assignment counts include repeated appearances of the same physical wells, so treating them as independent observations would overstate precision.
+
+Read `summary.json` for aggregate support and the fixed historical comparison. Keep `assignments.csv` and `local_checks.npz` private. The [grouped analysis](../perturblm_replay/cp/README.md) uses measured morphology, a different population and a label-weighted treatment mean.

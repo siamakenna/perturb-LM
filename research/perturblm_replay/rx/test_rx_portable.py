@@ -203,3 +203,110 @@ def test_input_and_output_guards(tmp_path, monkeypatch):
     with pytest.raises(FileExistsError):
         rx_common.prepare_output(dst, data)
     assert isinstance(dst, Path)
+
+
+def test_exact_guide_inverts_to_a_feasible_integer_rank():
+    n = np.array([1, 4, 7, 49, 1187])
+    compare.check_rank_bounds(1 / n, n, exact=True)
+    with pytest.raises(ValueError, match="rank bound"):
+        compare.check_rank_bounds(1 / (n + 1), n, exact=True)
+    # Valid as a multi-positive AP, impossible as a single positive's AP.
+    score = np.array([(1 + 2 / 3) / 2])
+    compare.check_rank_bounds(score, np.array([3]), exact=False)
+    with pytest.raises(ValueError, match="reciprocal"):
+        compare.check_rank_bounds(score, np.array([3]), exact=True)
+
+
+def test_design_binds_masks_labels_text_and_training_cache():
+    ann = pd.DataFrame({"id": ["X"], "gene": ["gene"], "clean": ["text"], "elig": [True]})
+    counts = pd.DataFrame({"train_genes": [1] * 5})
+    scores, cache = {}, {}
+    for i in range(5):
+        for k, key in enumerate(("tr", "te", "ct")):
+            mask = np.zeros(126900, dtype=bool)
+            mask[k] = True
+            scores[f"{i}{key}"] = mask
+        scores[f"{i}query"] = np.array(["gene"])
+        scores[f"{i}gallery"] = np.array(["a", "b"])
+        scores[f"{i}gene"] = np.array(["gene", "gene"])
+        cache[f"{i}training_order"] = np.array(["train"])
+        cache[f"{i}train_profiles"] = np.ones((1, 951))
+        cache[f"{i}gallery_profiles"] = np.ones((2, 951))
+
+    def signature():
+        return compare.pilot_design(ann, counts, scores, cache)
+
+    valid = signature()
+    scores["0te"][[1, 3]] = [False, True]
+    assert signature() != valid  # Same support, different members.
+    scores["0te"][[1, 3]] = [True, False]
+    scores["2gallery"] = scores["2gallery"][::-1]
+    assert signature() != valid
+    scores["2gallery"] = scores["2gallery"][::-1]
+    ann.loc[0, "clean"] = "other text"
+    assert signature() != valid
+    ann.loc[0, "clean"] = "text"
+    assert signature() == valid
+
+    scores["0te"][:] = False
+    with pytest.raises(ValueError, match="mask"):
+        signature()
+    scores["0te"][1] = True
+    cache["3training_order"] = scores["3query"]
+    with pytest.raises(ValueError, match="overlap"):
+        signature()
+    cache["3training_order"] = np.array(["train"])
+    cache["0train_profiles"][0, 0] = np.nan
+    with pytest.raises(ValueError, match="cached profiles"):
+        signature()
+
+
+def test_redaction_uses_the_entire_annotation_roster(tmp_path):
+    source = tmp_path / "fixture.tsv"
+    desc = "one two three four five six seven eight switch"
+    pd.DataFrame(
+        [
+            ["id0", "MockA", "", "ProteinA", desc],
+            ["id1", "MockB", "switch", "ProteinB", "another description"],
+        ],
+        columns=["entry", "primary", "aliases", "names", "raw"],
+    ).to_csv(source, sep="\t", index=False)
+    cp = pd.DataFrame(
+        {"Metadata_gene": ["other"], "Metadata_pert_iname": ["drug"], "Metadata_InChIKey": ["key"]}
+    )
+    single = pilot.annotations(source, {"MockA"}, cp)
+    both = pilot.annotations(source, {"MockA", "MockB"}, cp)
+    assert single.iloc[0].clean == desc
+    assert both.iloc[0].clean == desc.removesuffix(" switch")
+
+
+def test_sparse_pilot_matches_training_only_closed_form():
+    """Independently evaluate centered ridge with a tiny hand-built word matrix."""
+    train = ["x red red green", "green blue", "blue red"]
+    query = ["red x blue unseen", "red green blue"]
+    y = np.array([[1.0, 0.2], [0.4, 0.8], [0.05, 1.2]])
+    gallery = np.eye(2)
+    observed, empty = pilot.score_models(train, query, y, gallery)
+    assert empty == 0
+
+    # Every training term has document frequency two, so its IDF cancels in
+    # L2 normalization. One-character and held-out terms contribute no column.
+    x = np.array([[2, 1, 0], [0, 1, 1], [1, 0, 1], [1, 0, 1], [1, 1, 1]], float)
+    x /= np.linalg.norm(x, axis=1, keepdims=True)
+
+    def normalized(v):
+        return v / np.linalg.norm(v, axis=1, keepdims=True)
+
+    def expected(features):
+        center = features[:3].mean(0)
+        a = features[:3] - center
+        weights = np.linalg.solve(a.T @ a + np.eye(a.shape[1]), a.T @ (y - y.mean(0)))
+        return normalized((features[3:] - center) @ weights + y.mean(0))
+
+    lengths = np.log1p(np.array([4, 2, 2, 4, 3])[:, None])
+    for method, reference in [
+        ("function", expected(x)),
+        ("length", expected(lengths)),
+        ("constant", normalized(np.tile(y.mean(0), (2, 1)))),
+    ]:
+        np.testing.assert_allclose(observed[method], reference, atol=1e-12, rtol=0)

@@ -16,15 +16,16 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
-from perturb_lm.engineering.replay_paths import private_path
-from perturb_lm.modeling.phase3c import _detect_feature_columns, validate_identifier_stripped_text
-from perturb_lm.modeling.preprocessing import MorphologyPreprocessor
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import Ridge
 from sklearn.metrics import average_precision_score
 from sklearn.metrics.pairwise import cosine_similarity
 from torch import nn
 from torch.nn import functional as F
+
+from perturb_lm.engineering.replay_paths import private_path
+from perturb_lm.modeling.phase3c import _detect_feature_columns, validate_identifier_stripped_text
+from perturb_lm.modeling.preprocessing import MorphologyPreprocessor
 
 MANIFEST = Path(__file__).resolve().parents[1] / "manifests" / "cp.json"
 PIN = "488702f582bb2c356c78a6519ad3b7d9319ed3c53b1b145d044841de49e47494"
@@ -126,6 +127,12 @@ class Gallery:
 
     def __init__(self, val):
         require(not val.duplicated(["plate", "well"]).any(), "Duplicate plate and well")
+        require(not val[["plate", "well", "label"]].isna().any().any(), "Missing gallery key")
+        require(
+            val.Metadata_pert_type.isin(["trt", "control"]).all()
+            and (val.groupby("label").Metadata_pert_type.nunique() == 1).all(),
+            "Missing, inconsistent or unknown query stratum",
+        )
         plate = val.plate.to_numpy()
         well = val.well.to_numpy()
         self.labels = val.label.to_numpy()
@@ -166,6 +173,10 @@ class Gallery:
         return ranks, np.isfinite(pooled).sum(axis=1)
 
     def summary(self, ap):
+        require(
+            ap.shape == self.key.shape and ((ap > 0) & (ap <= 1)).all(),
+            "Expected one finite, positive AP per supported query",
+        )
         treatment = [ap[self.key == k].mean() for k in np.unique(self.key[self.trt])]
         return {
             "treatment_macro": float(np.mean(treatment)) if treatment else None,
@@ -241,7 +252,9 @@ def dual(text, y, gallery, eigensystem, meta, name):
 def run_fold(data, block):
     frame, columns, meta, descriptions, codes = data
     require(
-        len(set(block)) == 3 and set(block) <= set(meta.plate) and not FINAL.intersection(block),
+        len(block) == len(set(block)) == 3
+        and set(block) <= set(meta.plate)
+        and not FINAL.intersection(block),
         "Unexpected validation plates",
     )
     test = meta.plate.isin(block).to_numpy()
@@ -318,6 +331,28 @@ def summarize(folds, smoke):
         totals["seen_gene"] == totals["seen_label"] == totals["treatment"],
         "Unexpected overlap with training rows",
     )
+    # A missing *supported* mean would silently change the denominator of just
+    # one method if all nulls were simply dropped before averaging.
+    for fold in folds:
+        require(
+            fold["metrics"].keys() == folds[0]["metrics"].keys() and len(fold["metrics"]) == 14,
+            "Incomplete method panel",
+        )
+        require(
+            fold["seen_gene"] == fold["seen_label"] == fold["treatment"],
+            "Unexpected within-fold overlap with training rows",
+        )
+        require(
+            fold["control"] > 0 and fold["sklearn_ap_checks"] == (78 if fold["treatment"] else 39),
+            "Unexpected control or AP check coverage",
+        )
+        for estimates in fold["metrics"].values():
+            for metric, stratum in (("treatment_macro", "treatment"), ("control", "control")):
+                value = estimates[metric]
+                require(
+                    (type(value) is float and 0 < value <= 1) if fold[stratum] else value is None,
+                    "Metric and supported stratum disagree",
+                )
     metrics = {}
     for method in folds[0]["metrics"]:
         metrics[method] = {}
@@ -377,16 +412,16 @@ def main():
             results = [r for future in futures for r in future.result()]
     folds = [row for _, row in sorted(results)]
     summary = summarize(folds, args.smoke)
-    for name, value in (("splits", folds), ("summary", summary)):
-        with (output / f"{name}.json").open("x") as file:
-            json.dump(value, file, allow_nan=False, indent=2)
-            file.write("\n")
     totals = summary["totals"]
     require(
         totals["aligned_score_bytes_identical"] == len(folds)
         and totals["alignment_rank_changes"] == 0,
-        "Coordinate control failed. Inspect summary.json",
+        "Coordinate control failed. No summary was written.",
     )
+    for name, value in (("splits", folds), ("summary", summary)):
+        with (output / f"{name}.json").open("x") as file:
+            json.dump(value, file, allow_nan=False, indent=2)
+            file.write("\n")
 
 
 if __name__ == "__main__":

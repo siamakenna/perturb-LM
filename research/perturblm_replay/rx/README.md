@@ -36,20 +36,36 @@ The scripts set BLAS limits before importing numerical libraries. The reports di
 
 ## Validation and interpretation
 
-The pilot uses a deterministic five-way gene and experiment split. Only training-experiment intron controls supply the centering and standardization statistics. Training proceeds from well means per guide to equal-weight guide means per gene. Each query needs at least two held-out guides. Vocabulary and model parameters are fitted on training descriptions only. Function TF-IDF ridge, length ridge and a constant profile use the identical gallery. The provisional text scrubber leaves [human review](REVIEW.md) pending.
+### Description pilot
+
+The pilot assigns genes and experiments to five folds by deterministic hashing. For fold `i`, training excludes every gene and experiment assigned to `i`. Testing requires **both** assignments to equal `i`. Only training-experiment intron controls supply the centering and standardization statistics. Training proceeds from well means per guide to equal-weight guide means per gene. Each query needs at least two held-out guides. All three models use the same gallery.
+
+The annotation screen precedes the split. A held-out gene's alias can remove a word from a training description. Duplicate exclusion also considers the complete roster. The resulting evaluation is conditional on that roster. It cannot demonstrate performance on prospectively supplied descriptions. The provisional text scrubber leaves [human review](REVIEW.md) pending.
+
+Within each fold, only training descriptions determine the [TF-IDF vocabulary and inverse document frequencies](https://scikit-learn.org/1.7/modules/generated/sklearn.feature_extraction.text.TfidfVectorizer.html). The default tokenizer drops single characters. The eight-word eligibility threshold and the length control count whitespace-separated words, including single characters. The function predictor uses [ridge regression](https://scikit-learn.org/1.7/modules/generated/sklearn.linear_model.Ridge.html) with an intercept, `alpha=1`, `solver="lsqr"` and `tol=1e-8`. The length control uses ridge on `log(1 + word count)`. The constant control predicts the mean training profile.
 
 The pilot checks 584 eligible descriptions, 212 supported queries and 636 method-by-query APs. The other 372 descriptions do not have the required matched-fold coverage. It saves private `ap.csv`, `folds.csv`, `scores.npz`, `audit_queue.tsv` and `profile_cache.npz`. The cache provides the training order, training centroids and held-out guide profiles for the separate sensitivity analysis. The final `summary.json` binds each file by SHA-256.
 
-For precision, both CellProfiler and the supplied OpenPhenom vectors use the same eligible wells and a common intron-control transform. The initial feature buffer is float32 for every run. The double setting retains float64 from the standardization step onward. The scorer chooses one stable well per experiment and guide by hash, excludes equal experiments and equal well addresses, then max-pools by guide in 64-query blocks. The cross-guide endpoint removes the query guide before identifying other guides for that gene. Each AP uses all ties at a positive threshold. Missing positives produce undefined AP and remain excluded. Each stage writes private `anchors.csv`, `rx_check.csv` and `rx_report.json`.
+### Precision comparison
 
-The final `summary/verification.json` checks the anchor and eligibility fingerprints, all 35,072 supported AP entries per precision setting for range and availability, and signed differences against the local two-thread float32 baseline. It checks all pilot APs from the saved scores via a separate tie-aware calculation and reconstructs the 999 seeded reassignment means. Differences larger than an absolute 1e-12 are reported without rounding. These local checks establish consistency and coverage. They do not prove that original historical score matrices or endpoint APs have been reproduced on different hardware. Cross-platform comparisons require a separate reference check. Repeated folds and permutations do not establish independent biological replication.
+CellProfiler and the supplied OpenPhenom vectors use the same eligible wells. Each feature set is standardized separately with intron controls pooled across **all** experiments, including the query experiment. Experiment exclusion applies to candidates after standardization. This comparison cannot establish transfer to an experiment with unseen normalization statistics.
+
+The initial feature buffer is float32 for every run. The double setting retains float64 from the standardization step onward. The scorer chooses one stable well per experiment and guide by hash, excludes equal experiments and equal well addresses, then max-pools by guide in 64-query blocks. The cross-guide endpoint removes the query guide before identifying other guides for that gene. Each AP uses all ties at a positive threshold, consistent with [non-interpolated average precision](https://scikit-learn.org/1.7/modules/generated/sklearn.metrics.average_precision_score.html). Missing positives produce undefined AP and remain excluded. Each stage writes private `anchors.csv`, `rx_check.csv` and `rx_report.json`.
+
+### Verification
+
+`compare.py` checks the ordered wells, anchors and support, then checks all 35,072 supported APs per precision setting against candidate-count bounds. Exact-guide AP must be the reciprocal of an attainable integer rank. Signed differences use the local two-thread float32 run as the baseline. The change count uses an absolute threshold of 1e-12 before rounding.
+
+The pilot check binds the annotation roster, cleaned descriptions, eligibility, split masks, ordered training and gallery labels, queries and fold counts to one frozen digest. It checks cached profile shapes and finiteness, recomputes all 636 APs from saved scores using a separate tie-aware calculation and reconstructs 999 seeded reassignment means. This checks the saved design and scoring arithmetic. It does not refit the model or reconstruct the profiles from raw wells.
+
+Cross-platform agreement requires a separate [reference comparison](../README.md). The `pilot_ranks` fingerprint represents the [stable descending sort order](https://numpy.org/doc/2.5/reference/generated/numpy.argsort.html). A tie can retain that order while changing AP. Inspect the AP and score fingerprints separately. Repeated folds and permutations do not establish independent biological replication.
 
 ## Synthetic tests
 
 No data staging or network access is needed for the following tests once the replay dependencies and pytest are installed.
 
 ```bash
-python -B -m pytest -p no:cacheprovider -q research/perturblm_replay/rx/test_rx_portable.py
+python -B -m pytest -p no:cacheprovider -q research/perturblm_replay/rx
 ```
 
 The tests cover deterministic selection, mask order, repeated guide weighting, missing positives, tied scores, annotation exclusions, vocabulary support, permutation reconstruction, keyed Parquet alignment, and input and output guards.

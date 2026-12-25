@@ -8,21 +8,34 @@ import json
 
 import numpy as np
 import pandas as pd
-from perturb_lm.engineering.replay_paths import private_path
 from rx_common import ATOL, digest, prepare_output, require, write_json
+
+from perturb_lm.engineering.replay_paths import private_path
 
 ENDPOINTS = ("CP", "CP_cross", "OP", "OP_cross")
 METHODS = ("function", "length", "constant")
 SETTINGS = {"t1": ("float32", 1), "t2": ("float32", 2), "double": ("float64", 2)}
+# Ordered query wells present in both feature sources.
+WELLS = "eb6deddd2a78e2e7d6bbea88e542df54196b0102017eddd80d316237e2b44169"
 # SHA-256 of canonical anchor indices, guide/experiment codes and candidate counts.
 ANCHORS = "771846ef3cc9d3cfdaa5fc746afebc2f2b1ca8c6dca2300b521b3003c66d88b7"
 # SHA-256 of the ordered 0/1 eligibility bytes. Common to all four endpoints.
 SUPPORT = "0e31bcca400eef8f4d34c9f7fb581fc95f6c7609dc05074b8a3fff418945542d"
+# One digest for the complete pilot roster, masks, ordered labels and fold counts.
+PILOT_DESIGN = "b30e02a2fc6fd07ab242dd51e3283207a969e8fb4e29d5080c37f364af00920c"
+
+
+def check_rank_bounds(ap, candidates, *, exact):
+    """One positive implies AP = 1/k, with 1 <= k <= the number of candidates."""
+    require((candidates > 0).all() and (ap >= 1 / candidates).all(), "AP below rank bound")
+    if exact:
+        require((ap == 1 / np.rint(1 / ap)).all(), "Exact-guide AP is not a reciprocal rank")
 
 
 def load_precision(folder, name):
     report = json.loads((folder / "rx_report.json").read_text())
     dtype, requested = SETTINGS[name]
+    require(report["keys"] == WELLS, "Historical well order changed")
     require(report["dtype"] == dtype and report["block_size"] == 64, "Invalid precision setting")
     require(report["environment"]["blas_threads_requested"] == requested, "Wrong thread setting")
     for file, key in [("rx_check.csv", "ap_sha256"), ("anchors.csv", "anchors_sha256")]:
@@ -45,6 +58,11 @@ def load_precision(folder, name):
             hashlib.sha256(present.astype(np.uint8).tobytes()).hexdigest() == SUPPORT,
             "Historical endpoint population changed",
         )
+        exact = name in ("CP", "OP")
+        # All four support masks are pinned above. Each supported cross-guide
+        # anchor therefore had its own guide in the pool before removal.
+        candidates = anchors.candidates.to_numpy()[present] - (0 if exact else 1)
+        check_rank_bounds(values[present], candidates, exact=exact)
         require(abs(np.nanmean(values) - report[name]["mean"]) <= ATOL, "Mean AP mismatch")
     return report, ap
 
@@ -84,6 +102,34 @@ def candidate_ap(scores, queries, genes):
     return result
 
 
+def pilot_design(ann, counts, scores, cache):
+    """Bind the fitted population independently of AP, score and file digests."""
+    signature = hashlib.sha256()
+
+    def add(rows):
+        signature.update(json.dumps(rows, separators=(",", ":"), ensure_ascii=True).encode("ascii"))
+
+    add(ann[["id", "gene", "clean", "elig"]].values.tolist())
+    for i in range(5):
+        for key in ("tr", "te", "ct"):
+            mask = scores[f"{i}{key}"]
+            require(mask.dtype == bool and mask.shape == (126900,) and mask.any(), "Invalid mask")
+            signature.update(mask.astype("u1").tobytes())
+        train = cache[f"{i}training_order"]
+        query, gallery, genes = [scores[f"{i}{k}"] for k in ("query", "gallery", "gene")]
+        require(set(train).isdisjoint(query), "Training and query genes overlap")
+        require(len(train) == counts.at[i, "train_genes"], "Training gene count mismatch")
+        add([labels.tolist() for labels in (train, query, gallery, genes)])
+        for key, n in (("train_profiles", len(train)), ("gallery_profiles", len(gallery))):
+            matrix = cache[f"{i}{key}"]
+            require(
+                matrix.shape == (n, 951) and matrix.dtype.kind == "f" and np.isfinite(matrix).all(),
+                "Invalid cached profiles",
+            )
+    add(counts.reset_index().values.tolist())
+    return signature.hexdigest()
+
+
 def check_language(folder):
     summary = json.loads((folder / "summary.json").read_text())
     expected = {"audit_queue.tsv", "ap.csv", "folds.csv", "scores.npz", "profile_cache.npz"}
@@ -106,14 +152,14 @@ def check_language(folder):
     require(summary["unscored"] == 372 and summary["eligible"] == 584, "Wrong coverage")
     rng = np.random.default_rng(20261224)
     null, per_fold = [], []
-    with np.load(folder / "scores.npz", allow_pickle=False) as z:
+    with (
+        np.load(folder / "scores.npz", allow_pickle=False) as z,
+        np.load(folder / "profile_cache.npz", allow_pickle=False) as cache,
+    ):
+        require(pilot_design(ann, counts, z, cache) == PILOT_DESIGN, "Frozen pilot design changed")
         for i in range(5):
             tr, te, ct = [z[str(i) + k] for k in ("tr", "te", "ct")]
             q, g, guides = [z[str(i) + k] for k in ("query", "gene", "gallery")]
-            require(
-                all(v.dtype == bool and len(v) == len(tr) for v in (tr, te, ct)),
-                "Malformed split masks",
-            )
             require(not ((tr & te) | (tr & ct) | (te & ct)).any(), "Overlapping masks")
             require(
                 tr.sum() == counts.at[i, "train_wells"]

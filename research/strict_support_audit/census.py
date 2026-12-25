@@ -1,6 +1,7 @@
 """Independent, post hoc CPJUMP1 lexical scoring. No fitted image model."""
 
 import hashlib
+import io
 import itertools
 import json
 import sys
@@ -9,11 +10,14 @@ from pathlib import Path
 import duckdb
 import numpy as np
 import pandas as pd
-from perturb_lm.engineering.replay_paths import private_path
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics import average_precision_score
 from sklearn.metrics.pairwise import cosine_similarity
 
+from perturb_lm.engineering.replay_paths import private_path
+
+MANIFEST = Path(__file__).with_name("inputs.json")
+PIN = "488702f582bb2c356c78a6519ad3b7d9319ed3c53b1b145d044841de49e47494"
 FIELDS = [
     "Metadata_gene",
     "Metadata_pert_type",
@@ -23,17 +27,23 @@ FIELDS = [
 
 
 def load(root):
+    raw = MANIFEST.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != PIN:
+        raise ValueError("Unexpected CPJUMP1 manifest")
     parts = []
-    for f, h, n in json.loads(Path(__file__).with_name("inputs.json").read_text())["inputs"]:
+    for f, h, n in json.loads(raw)["inputs"]:
         p = Path(root) / f
-        if (
-            p.resolve() != p
-            or not p.is_file()
-            or p.stat().st_size != n
-            or hashlib.sha256(p.read_bytes()).hexdigest() != h
-        ):
+        if p.resolve() != p or not p.is_file() or p.stat().st_size != n:
             raise ValueError(f"Unexpected CPJUMP1 input: {p.name}")
-        parts.append(pd.read_csv(p, usecols=lambda c: c.startswith("Metadata_")))
+        data = p.read_bytes()
+        if len(data) != n or hashlib.sha256(data).hexdigest() != h:
+            raise ValueError(f"Unexpected CPJUMP1 input: {p.name}")
+        # Parse the same bytes whose digest was checked.
+        parts.append(
+            pd.read_csv(
+                io.BytesIO(data), compression="gzip", usecols=lambda c: c.startswith("Metadata_")
+            )
+        )
     d = pd.concat(parts, ignore_index=True).rename(
         columns={
             "Metadata_broad_sample": "label",
@@ -41,14 +51,23 @@ def load(root):
             "Metadata_Well": "well",
         }
     )
-    assert len(d) == 4524
+    if len(d) != 4524:
+        raise ValueError("Unexpected CPJUMP1 cohort size")
     d = d.dropna(subset=["label"]).reset_index(drop=True)
-    assert len(d) == 4190 and not d.duplicated(["plate", "well"]).any()
-    assert d.groupby("label")[FIELDS].nunique(dropna=False).max().max() == 1
+    if (
+        len(d) != 4190
+        or d[["plate", "well"]].isna().any().any()
+        or d.duplicated(["plate", "well"]).any()
+        or not d.Metadata_pert_type.isin(["control", "trt"]).all()
+        or d.groupby("label")[FIELDS].nunique(dropna=False).max().max() != 1
+    ):
+        raise ValueError("Inconsistent labeled population, well keys or label descriptions")
     return d
 
 
 def render(d, mode):
+    if mode not in {"M0", "removed", "code", "gene", "type"}:
+        raise ValueError("Unknown lexical control")
     rows = d[FIELDS].fillna("").astype(str).values.tolist()
     if mode == "code":
         keys = sorted(d.Metadata_gene.dropna().unique())
@@ -77,10 +96,42 @@ def render(d, mode):
     )
 
 
+def support_mask(te, detected):
+    """Check eligibility of every query before reducing admissible wells to labels."""
+    # Every (plate, well) is unique. For a given label the intersection of
+    # same-plate and same-address matches therefore consists of the query alone.
+    positives = (
+        te.groupby("label").label.transform("size")
+        - te.groupby(["label", "plate"]).label.transform("size")
+        - te.groupby(["label", "well"]).label.transform("size")
+        + 1
+    ).to_numpy()
+    q = np.flatnonzero(detected)
+    if not np.array_equal(q, np.flatnonzero(positives > 0)):
+        raise ValueError("Join and independent positive support disagree")
+    labels, inverse = np.unique(te.label, return_inverse=True)
+    j = inverse.ravel()
+    plates, wells = te.plate.to_numpy(), te.well.to_numpy()
+    valid = (plates[q, None] != plates) & (wells[q, None] != wells)
+    truth = j[q, None] == np.arange(len(labels))
+    ok = np.zeros_like(truth)
+    np.logical_or.at(ok, (np.arange(len(q))[:, None], j), valid)
+    if not (ok & truth).any(axis=1).all():
+        raise ValueError("Missing positive after label pooling")
+    return labels, j, q, truth, ok
+
+
 def ap(scores, truth, valid, check=False):
-    s = scores[valid]
-    t = truth[valid]
-    assert t.sum() == 1 and np.isfinite(s).all()
+    """Single-positive AP at the exact tied threshold after candidate filtering."""
+    if scores.ndim != 1 or not (scores.shape == truth.shape == valid.shape) or valid.dtype != bool:
+        raise ValueError("Expected matching vectors and a boolean candidate mask")
+    if truth.dtype != bool:
+        if not np.isin(truth, (0, 1)).all():
+            raise ValueError("Relevance must be binary")
+        truth = truth.astype(bool)
+    s, t = scores[valid], truth[valid]
+    if t.sum() != 1 or not np.isfinite(s).all():
+        raise ValueError("Expected one admissible positive and finite scores")
     a = 1 / np.count_nonzero(s >= s[t][0])
     if check:
         np.testing.assert_allclose(a, average_precision_score(t, s), rtol=1e-12, atol=1e-13)
@@ -110,16 +161,8 @@ def run(root, out):
         tag = "|".join(block)
         te = d[d.plate.isin(block)]
         ix = te.index.to_numpy()
-        labels, j = np.unique(te.label, return_inverse=True)
-        j = j.ravel()
-        q = np.flatnonzero(te.idx.isin(pairs.loc[pairs.plate.isin(block), "idx"]))
-        valid = (te.plate.to_numpy()[q, None] != te.plate.to_numpy()) & (
-            te.well.to_numpy()[q, None] != te.well.to_numpy()
-        )
-        truth = j[q, None] == np.arange(len(labels))
-        ok = np.zeros_like(truth)
-        np.logical_or.at(ok, (np.arange(len(q))[:, None], j), valid)
-        assert (ok & truth).sum() == len(q)
+        detected = te.idx.isin(pairs.loc[pairs.plate.isin(block), "idx"])
+        labels, j, q, truth, ok = support_mask(te, detected)
         counts = ok.sum(1)
         scores = {"random": h[counts - 1] / counts, "tied": 1 / counts}
         for k in [*text, "train_only"]:
@@ -154,7 +197,6 @@ def run(root, out):
             results.append(row)
         checks.extend((tag, ix[u], scores["M0"][r], scores["removed"][r]) for r, u in enumerate(q))
     table = pd.DataFrame(results)
-    table.to_csv(out / "assignments.csv", index=False)
     fixed = table[table.plates == "BR00116993|BR00116998|BR00117000"].set_index("group")
     if len(table) != 660 or len(checks) != 32614 or len(fixed) != 3:
         raise ValueError("Unexpected split or support totals")
@@ -172,8 +214,19 @@ def run(root, out):
             k: int(d.loc[d.Metadata_pert_type == k, "label"].nunique()) for k in observed
         },
     }
-    (out / "summary.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    if (
+        report["fixed_set_total"] != 1079
+        or report["fixed_set_supported"] != 180
+        or report["fixed_set_treatment_supported"] != 52
+        or report["no_treatment_support"] != 80
+    ):
+        raise ValueError("Unexpected fixed split or treatment coverage")
+    np.testing.assert_allclose(
+        report["fixed_set_label_mAP"], 0.1574074074074074, rtol=0, atol=1e-12
+    )
+    table.to_csv(out / "assignments.csv", index=False)
     np.savez_compressed(out / "local_checks.npz", rows=np.asarray(checks, dtype=str))
+    (out / "summary.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
     print("M0 independent sklearn AP comparisons", len(checks))
 
 

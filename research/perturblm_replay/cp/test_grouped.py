@@ -195,7 +195,7 @@ def test_calibration_checks_exact_counts_and_no_relative_tolerance():
     assert len(result["differences"]) == 2
 
 
-@pytest.mark.parametrize("bad", [float("inf"), float("nan"), -0.5, None, False])
+@pytest.mark.parametrize("bad", [float("inf"), float("nan"), -0.5, 0.0, None, False])
 def test_malformed_values_rejected(bad):
     ref, obs = mock_summary(), mock_summary()
     obs["equal_fold_means"]["ridge1"]["control"] = bad
@@ -219,3 +219,54 @@ def test_failed_coordinate_control_cannot_be_a_reference():
     ref["totals"]["alignment_rank_changes"] = 1
     with pytest.raises(ValueError, match="coordinate"):
         checker.compare(ref, ref)
+
+
+@pytest.mark.parametrize("invalid", ["unknown", None, "control"])
+def test_invalid_or_inconsistent_query_strata(invalid):
+    val = metadata()
+    val.loc[0, "Metadata_pert_type"] = invalid
+    with pytest.raises(ValueError, match="stratum"):
+        cp.Gallery(val)
+
+
+def test_distinct_well_scores_are_masked_then_max_pooled_per_label():
+    val = metadata()
+    gallery = cp.Gallery(val)
+    scores = np.zeros(gallery.mask.shape)
+    # Candidate order: three blocked positive wells, a valid negative, the
+    # admissible positive, a better replicate of the negative, a tied negative.
+    scores[0] = [100, 100, 100, 0.1, 0.5, 0.9, 0.5]
+    ranks, counts = gallery.score(scores)
+    assert counts[0] == 3 and ranks[0] == 3
+    scores[0, 5] = 0.2
+    assert gallery.score(scores)[0][0] == 2
+
+
+def test_summary_rejects_unscored_supported_query():
+    gallery = cp.Gallery(metadata())
+    for invalid in (np.zeros(4), np.ones(3), np.array([0.1, 0.5, np.nan, 1.0])):
+        with pytest.raises(ValueError, match="per supported query"):
+            gallery.summary(invalid)
+
+
+@pytest.mark.parametrize("missing", ["treatment_macro", "control"])
+def test_missing_method_value_cannot_silently_change_fold_denominator(missing):
+    summary = mock_summary()
+    fold = dict(summary["totals"], metrics=summary["equal_fold_means"])
+    cp.summarize([fold], smoke=True)
+    fold["metrics"]["ridge10"][missing] = None
+    with pytest.raises(ValueError, match="stratum"):
+        cp.summarize([fold], smoke=True)
+
+
+def test_missing_gene_does_not_create_independent_sample_groups():
+    meta = pd.DataFrame(
+        {
+            "label": ["a", "a", "b", "b", "c", "c"],
+            "Metadata_gene": [None, None, None, None, "gene", "gene"],
+        }
+    )
+    groups = cp.sample_groups(meta)
+    assert len(groups) == 2
+    assert len(groups["unknown"]) == 2
+    assert len(groups["gene"]) == 1

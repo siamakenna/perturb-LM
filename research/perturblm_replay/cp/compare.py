@@ -90,7 +90,7 @@ def validate(report, pin):
         if not isinstance(values, dict) or set(values) != set(MEASURES):
             raise ValueError("Expected both treatment and control metrics")
         for x in values.values():
-            if type(x) not in (int, float) or not 0 <= x <= 1:
+            if type(x) not in (int, float) or not 0 < x <= 1:
                 raise ValueError("Invalid average precision")
     if metrics["dual"] != metrics["dual_aligned"]:
         raise ValueError("Aligned and original metrics differ")

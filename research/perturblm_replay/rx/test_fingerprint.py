@@ -20,6 +20,15 @@ def test_precision_and_invalid_values():
         fingerprint([np.inf])
 
 
+def test_reject_lossy_or_ambiguous_inputs():
+    # Dropping an imaginary component or rounding a large integer could falsely
+    # certify distinct arrays as identical after canonical float64 conversion.
+    assert fingerprint([2**53]) == fingerprint([float(2**53)])
+    for invalid in ([2**53 + 1], [-(2**53 + 1)], [1 + 0.25j], ["1.0"]):
+        with pytest.raises(ValueError):
+            fingerprint(invalid)
+
+
 def test_panel_checks():
     record = {"format": FORMAT, "panels": {"a": "x", "b": "y"}}
     assert differences(record, record) == []
