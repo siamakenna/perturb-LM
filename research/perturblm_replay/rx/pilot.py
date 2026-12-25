@@ -7,8 +7,8 @@ import hashlib
 import json
 import re
 import time
-from pathlib import Path
 
+from perturb_lm.engineering.replay_paths import private_path
 from rx_common import (
     ATOL,
     CP,
@@ -294,10 +294,15 @@ def run(root, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-root", required=True, type=Path)
-    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--data-root", required=True)
+    parser.add_argument("--out", required=True)
     opts = parser.parse_args()
-    run(opts.data_root, opts.out)
+    try:
+        local_data_root = private_path(opts.data_root)
+        local_out = private_path(opts.out)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+    run(local_data_root, local_out)
 
 
 if __name__ == "__main__":

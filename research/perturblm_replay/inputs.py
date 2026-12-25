@@ -13,6 +13,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from perturb_lm.engineering.replay_paths import private_path
+
 HERE = Path(__file__).resolve().parent
 MANIFESTS = HERE / "manifests"
 PINS = {
@@ -156,7 +158,7 @@ def download(a: Asset, dest: Path) -> None:
 def stage(
     root: Path, parts: set[str], fetch: bool = False, rx_authorized: bool = False
 ) -> list[Asset]:
-    root = root.expanduser().resolve()
+    root = root.resolve()
     if root.is_relative_to(HERE.parents[1]):
         raise ValueError("Choose a private data root outside the repository")
     if fetch and "rx" in parts and not rx_authorized:
@@ -178,7 +180,7 @@ def stage(
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-root", type=Path, required=True)
+    parser.add_argument("--data-root", required=True)
     parser.add_argument(
         "--parts", nargs="+", choices=["cp", "rx", "uniprot", "hgnc"], required=True
     )
@@ -191,8 +193,12 @@ def main():
         help="Confirm authorization to acquire the licensed data here.",
     )
     args = parser.parse_args()
+    try:
+        local_data_root = private_path(args.data_root)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
     os.umask(0o077)
-    items = stage(args.data_root, set(args.parts), args.fetch, args.rx_authorized)
+    items = stage(local_data_root, set(args.parts), args.fetch, args.rx_authorized)
     print(f"{len(items)} verified files, {sum(a.size for a in items)} bytes")
 
 

@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 from compare import ENDPOINTS, METHODS, SETTINGS, check_language, load_precision
+from perturb_lm.engineering.replay_paths import private_path
 from rx_common import require
 
 FORMAT = "perturblm-replay-f64le-v1"
@@ -57,12 +58,16 @@ def differences(actual, reference):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--root", required=True)
     parser.add_argument("--reference", type=Path)
     args = parser.parse_args()
-    check_language(args.root / "language")
-    frames = {k: load_precision(args.root / k, k)[1] for k in SETTINGS}
-    actual = collect(args.root / "language", frames)
+    try:
+        local_root = private_path(args.root)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+    check_language(local_root / "language")
+    frames = {k: load_precision(local_root / k, k)[1] for k in SETTINGS}
+    actual = collect(local_root / "language", frames)
     if args.reference is None:
         print(json.dumps(actual, indent=2))
         return

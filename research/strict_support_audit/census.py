@@ -9,6 +9,7 @@ from pathlib import Path
 import duckdb
 import numpy as np
 import pandas as pd
+from perturb_lm.engineering.replay_paths import private_path
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics import average_precision_score
 from sklearn.metrics.pairwise import cosine_similarity
@@ -26,7 +27,8 @@ def load(root):
     for f, h, n in json.loads(Path(__file__).with_name("inputs.json").read_text())["inputs"]:
         p = Path(root) / f
         if (
-            not p.is_file()
+            p.resolve() != p
+            or not p.is_file()
             or p.stat().st_size != n
             or hashlib.sha256(p.read_bytes()).hexdigest() != h
         ):
@@ -176,4 +178,4 @@ def run(root, out):
 
 
 if __name__ == "__main__":
-    run(*sys.argv[1:])
+    run(private_path(sys.argv[1]), private_path(sys.argv[2]))

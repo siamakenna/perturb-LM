@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import torch
+from perturb_lm.engineering.replay_paths import private_path
 from perturb_lm.modeling.phase3c import _detect_feature_columns, validate_identifier_stripped_text
 from perturb_lm.modeling.preprocessing import MorphologyPreprocessor
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -347,26 +348,32 @@ def run_blocks(root, blocks):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-root", type=Path, required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--data-root", required=True)
+    parser.add_argument("--output", required=True)
     parser.add_argument("--smoke", action="store_true", help="One historical inner split")
     parser.add_argument("--workers", type=int, choices=(1, 2), default=1)
     args = parser.parse_args()
+    try:
+        local_data_root = private_path(args.data_root)
+        local_output = private_path(args.output)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
     os.umask(0o077)
-    output = args.output.resolve()
+    output = local_output.resolve()
     require(
         not output.is_relative_to(Path(__file__).resolve().parents[3]),
         "Choose a new output directory outside the checkout",
     )
-    output.mkdir(parents=True, exist_ok=False)
+    require(not output.is_relative_to(local_data_root), "Keep outputs separate from input data")
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
     plates = sorted(Path(r[0]).parent.name for r in development_inputs())
     blocks = [SMOKE] if args.smoke else list(itertools.combinations(plates, 3))
     work = list(enumerate(blocks))
     if args.workers == 1 or args.smoke:
-        results = run_blocks(args.data_root, work)
+        results = run_blocks(local_data_root, work)
     else:
         with ProcessPoolExecutor(2, mp_context=multiprocessing.get_context("spawn")) as pool:
-            futures = [pool.submit(run_blocks, args.data_root, work[i::2]) for i in range(2)]
+            futures = [pool.submit(run_blocks, local_data_root, work[i::2]) for i in range(2)]
             results = [r for future in futures for r in future.result()]
     folds = [row for _, row in sorted(results)]
     summary = summarize(folds, args.smoke)

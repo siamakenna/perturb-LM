@@ -13,6 +13,7 @@ from itertools import combinations
 from pathlib import Path
 
 import numpy as np
+from perturb_lm.engineering.replay_paths import private_path
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import Ridge
 from sklearn.metrics import average_precision_score
@@ -380,21 +381,28 @@ def exclusion_results(folds, raw, cache_path, text, groups, matches):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ("data-root", "language", "hgnc", "out"):
-        parser.add_argument("--" + name, type=Path, required=True)
+        parser.add_argument("--" + name, required=True)
     parser.add_argument("--matching-only", action="store_true")
     args = parser.parse_args()
-    out = args.out.resolve()
+    try:
+        local_data_root = private_path(args.data_root)
+        local_language = private_path(args.language)
+        local_hgnc = private_path(args.hgnc)
+        local_out = private_path(args.out)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+    out = local_out.resolve()
     require(not out.is_relative_to(Path(__file__).resolve().parents[3]), "Output inside checkout")
-    for source in (args.data_root, args.language):
+    for source in (local_data_root, local_language):
         require(not out.is_relative_to(source.resolve()), "Output inside inputs")
-    verify_language(args.language, args.matching_only)
+    verify_language(local_language, args.matching_only)
     os.umask(0o077)
     out.mkdir(mode=0o700, parents=True, exist_ok=False)
-    text, groups = annotations(args.language, args.hgnc)
+    text, groups = annotations(local_language, local_hgnc)
     matches = wording(text)
     pairs = sum(map(len, matches.values())) // 2
     require(pairs == 167, "Historical wording screen changed")
-    folds, raw = load_inputs(args.data_root / "rx/rx.csv", args.language, text, groups)
+    folds, raw = load_inputs(local_data_root / "rx/rx.csv", local_language, text, groups)
     designs_table = designs(folds)
     table(out / "designs.tsv", designs_table)
     table(out / "draws.tsv", check_draws(folds, raw["null"]))
@@ -402,7 +410,7 @@ def main():
     if not args.matching_only:
         with threadpool_limits(limits=1):
             result = exclusion_results(
-                folds, raw, args.language / "profile_cache.npz", text, groups, matches
+                folds, raw, local_language / "profile_cache.npz", text, groups, matches
             )
         table(out / "deletions.tsv", result)
     exposures = [(g, t) for f in folds for g in f["q"] for t in set(f["train"]) & matches[g]]

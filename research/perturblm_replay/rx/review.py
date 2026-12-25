@@ -7,6 +7,7 @@ import io
 import json
 from pathlib import Path
 
+from perturb_lm.engineering.replay_paths import private_path
 from rx_common import prepare_output, require
 
 QUEUE = "audit_queue.tsv"
@@ -74,11 +75,16 @@ def generate(language: Path, out: Path) -> int:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--language", required=True, type=Path)
-    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--language", required=True)
+    parser.add_argument("--out", required=True)
     args = parser.parse_args()
     try:
-        count = generate(args.language, args.out)
+        local_language = private_path(args.language)
+        local_out = private_path(args.out)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+    try:
+        count = generate(local_language, local_out)
     except (OSError, ValueError, KeyError, TypeError, csv.Error) as exc:
         parser.error(
             f"Cannot prepare review tables ({type(exc).__name__}). Check inputs and output."

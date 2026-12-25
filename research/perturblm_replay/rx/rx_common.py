@@ -31,7 +31,7 @@ def digest(path):
 
 
 def verify(path, sha256, size=None):
-    require(path.is_file(), f"Missing input: {path.name}")
+    require(not path.is_symlink() and path.is_file(), f"Missing input: {path.name}")
     if size is not None:
         require(path.stat().st_size == int(size), f"Size mismatch: {path.name}")
     require(digest(path) == sha256, f"Digest mismatch: {path.name}")
@@ -40,7 +40,9 @@ def verify(path, sha256, size=None):
 def prepare_output(path, inputs=None):
     """Require a fresh directory outside both the project and the input tree."""
     os.umask(0o077)
-    path = Path(path).resolve()
+    path = Path(path)
+    require(not path.is_symlink(), "Refusing an output alias")
+    path = path.resolve()
     require(not path.is_relative_to(CHECKOUT), "Choose a private output outside the checkout")
     if inputs is not None:
         require(not path.is_relative_to(Path(inputs).resolve()), "Keep output separate from inputs")
@@ -82,7 +84,9 @@ def environment(n):
 
 
 def write_json(path, data):
-    path.write_text(json.dumps(data, allow_nan=False, indent=2) + "\n", encoding="utf-8")
+    with path.open("x", encoding="utf-8") as stream:
+        json.dump(data, stream, allow_nan=False, indent=2)
+        stream.write("\n")
 
 
 def verify_rx(root, *, include_op):

@@ -15,7 +15,9 @@ spec.loader.exec_module(report)
 
 
 @pytest.fixture
-def tables(tmp_path):
+def tables(tmp_path, monkeypatch):
+    tmp_path.chmod(0o700)
+    monkeypatch.setenv("PERTURBLM_PRIVATE_ROOT", str(tmp_path.resolve()))
     root = tmp_path / "inputs"
     root.mkdir()
     marker = {
@@ -93,5 +95,5 @@ def test_missing_marker_and_duplicate_results(tables):
     (tables / "completed.json").unlink()
     with pytest.raises(FileNotFoundError):
         report.collect(tables)
-    with pytest.raises(ValueError, match="inside checkout"):
+    with pytest.raises(SystemExit):
         report.main(["--root", str(tables), "--out", str(Path(__file__).parent)])

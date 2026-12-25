@@ -12,6 +12,7 @@ umask 077
 R=research/perturblm_replay
 BASE="$HOME/perturblm-private"
 mkdir -p "$BASE"
+export PERTURBLM_PRIVATE_ROOT="$BASE"
 DATA="$BASE/data"
 PRIVATE=$(mktemp -d "$BASE/run.XXXXXXXX")
 printf 'Keep this private run directory for comparison → %s\n' "$PRIVATE"
@@ -29,6 +30,8 @@ esac
 python -m pip check
 python -m pytest -p no:cacheprovider -q "$R" research/strict_support_audit
 ```
+
+The CLI confines research inputs and run directories to a dedicated owner-only directory (mode 0700). The default is `$HOME/perturblm-private`. Set `PERTURBLM_PRIVATE_ROOT` to another existing, trusted private directory if needed. Use its canonical absolute path. Only descendants with simple names are accepted. Do not use symlinks, parent traversal or shared writable directories. Keep this workspace stable while tools run. Public JSON references can remain in the handoff. The shared path helper is imported from `src/`, so keep `PYTHONPATH` set as shown.
 
 For the pilot, precision and sensitivity checks alone, omit the PyTorch block and run tests only under `"$R/rx"`, `"$R/sensitivity"` and `"$R/test_inputs.py"`. Keep the same core pins. Tests use synthetic data and fixed manifest metadata. A clean test run does not validate biological findings.
 

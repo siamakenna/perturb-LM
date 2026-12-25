@@ -4,12 +4,13 @@ import concurrent.futures
 import gzip
 import hashlib
 import json
-import pathlib
 import re
 import subprocess
 import sys
 
-P = pathlib.Path(sys.argv[1])
+from perturb_lm.engineering.replay_paths import private_path
+
+P = private_path(sys.argv[1])
 P.mkdir(parents=True, exist_ok=True)
 rev = (
     "jump-cellpainting/2024_Chandrasekaran_NatureMethods_CPJUMP1/"
@@ -46,6 +47,8 @@ def fetch(i):
         f"profiles/2020_11_04_CPJUMP1/{plate}/{plate}_normalized_feature_select_negcon_batch.csv.gz"
     )
     dest = P / path
+    if dest.resolve() != dest or dest.is_symlink():
+        raise ValueError("Refusing a linked profile path")
     dest.parent.mkdir(parents=True, exist_ok=True)
     ptr = get("https://raw.githubusercontent.com/" + rev + path, 4096).decode()
     match = re.fullmatch(

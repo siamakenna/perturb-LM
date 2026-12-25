@@ -16,14 +16,14 @@ Keep outputs private on the executing device. They contain derived profiles, ide
 
 ## Run
 
-From the root containing `research/`, set `DATA` to the absolute, authorized input directory. The example builds a private output parent below the user's home. The source and data must live elsewhere.
+Run the [environment setup](../README.md) first. Keep the private data directory and run directories under the selected owner-only root. Keep the checkout separate.
 
 ```bash
 set -eu
 umask 077
 : "${DATA:?Set DATA to the absolute input directory}"
 R=research/perturblm_replay/rx
-RUN=$(mktemp -d "$HOME/perturblm-run.XXXXXXXX")
+RUN=$(mktemp -d "$PERTURBLM_PRIVATE_ROOT/run.XXXXXXXX")
 printf '%s\n' "$RUN"
 python -B "$R/pilot.py" --data-root "$DATA" --out "$RUN/language"
 python -B "$R/precision.py" --data-root "$DATA" --out "$RUN/t1" --dtype float32 --threads 1

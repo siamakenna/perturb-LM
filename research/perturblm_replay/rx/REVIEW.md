@@ -1,6 +1,6 @@
 # Private description review
 
-Run this step on the same device as the [description pilot](README.md). It requires only Python 3.12, the neighboring helper module and a completed local pilot. Set `R` to `research/perturblm_replay` and `PRIVATE` to the private run directory outside the checkout.
+Run this step on the same device as the [description pilot](README.md). It requires only Python 3.12, the source tree on `PYTHONPATH` as in the [replay setup](../README.md) and a completed local pilot. Set `R` to `research/perturblm_replay` and `PRIVATE` to the private run directory outside the checkout.
 
 ```bash
 python -B "$R/rx/test_review.py"

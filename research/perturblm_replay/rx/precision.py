@@ -5,8 +5,8 @@ from __future__ import annotations
 import argparse
 import hashlib
 import time
-from pathlib import Path
 
+from perturb_lm.engineering.replay_paths import private_path
 from rx_common import (
     CP,
     OP,
@@ -137,12 +137,17 @@ def run(data, output, dtype, threads):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--data-root", required=True, type=Path)
-    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--data-root", required=True)
+    parser.add_argument("--out", required=True)
     parser.add_argument("--threads", required=True, type=int, choices=(1, 2))
     parser.add_argument("--dtype", required=True, choices=("float32", "float64"))
     opts = parser.parse_args()
-    run(opts.data_root, opts.out, opts.dtype, opts.threads)
+    try:
+        local_data_root = private_path(opts.data_root)
+        local_out = private_path(opts.out)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+    run(local_data_root, local_out, opts.dtype, opts.threads)
 
 
 if __name__ == "__main__":

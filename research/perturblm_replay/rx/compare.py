@@ -5,10 +5,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from perturb_lm.engineering.replay_paths import private_path
 from rx_common import ATOL, digest, prepare_output, require, write_json
 
 ENDPOINTS = ("CP", "CP_cross", "OP", "OP_cross")
@@ -180,10 +180,15 @@ def run(root, output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", required=True, type=Path)
-    parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--root", required=True)
+    parser.add_argument("--out", required=True)
     args = parser.parse_args()
-    run(args.root, args.out)
+    try:
+        local_root = private_path(args.root)
+        local_out = private_path(args.out)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+    run(local_root, local_out)
 
 
 if __name__ == "__main__":

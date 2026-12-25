@@ -8,6 +8,8 @@ from pathlib import Path
 from statistics import mean
 from xml.sax.saxutils import escape
 
+from perturb_lm.engineering.replay_paths import private_path
+
 MODELS = ("function", "length", "constant")
 SEEDS = range(20261231, 20261234)
 FACTORS = "guide_count+length_band+coverage_band+group_status"
@@ -223,11 +225,16 @@ def svg(data):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, required=True)
-    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--root", required=True)
+    parser.add_argument("--out", required=True)
     args = parser.parse_args(argv)
-    check(not args.out.is_symlink(), "Choose a fresh output path")
-    root, out = args.root.resolve(), args.out.resolve()
+    try:
+        local_root = private_path(args.root)
+        local_out = private_path(args.out)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+    check(not local_out.is_symlink(), "Choose a fresh output path")
+    root, out = local_root.resolve(), local_out.resolve()
     check(not out.is_relative_to(Path(__file__).resolve().parents[3]), "Output inside checkout")
     check(not out.is_relative_to(root), "Output inside inputs")
     data = collect(root)

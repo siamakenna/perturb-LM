@@ -15,7 +15,7 @@ python research/perturblm_replay/inputs.py --data-root "$DATA" --parts cp --fetc
 python "$D/census.py" "$DATA/cp" "$PRIVATE/support"
 ```
 
-A standalone CP-only environment can use Python 3.12, `python -m pip install -r "$D/requirements.txt"` and `python "$D/fetch.py" "$DATA/cp"` with curl. This alternative checks 12 public Git LFS pointers at their pinned revision. Both routes check hashes before scoring.
+A CP-only environment with the same private root and `export PYTHONPATH="$PWD/src"` can use Python 3.12, `python -m pip install -r "$D/requirements.txt"` and `python "$D/fetch.py" "$DATA/cp"` with curl. This alternative checks 12 public Git LFS pointers at their pinned revision. Both routes check hashes before scoring.
 
 ## Method
 
