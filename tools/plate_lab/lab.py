@@ -84,7 +84,8 @@ def page(mode, data=None):
     return html.replace("<!--LAB-->", "<script>window.labData=" + boot + ";</script>")
 
 
-def build(dest):
+def build():
+    dest = Path.cwd() / "plate-pages"
     if dest.exists():
         raise FileExistsError("Select a new output directory")
     cases = {}
@@ -103,8 +104,12 @@ def build(dest):
     if html.count(css) != 1:
         raise ValueError(css)
     html = html.replace(css, "<style>" + (SITE / "styles.css").read_text() + "</style>")
-    shutil.copytree(SITE, dest)
-    (dest / "index.html").write_text(html, encoding="utf-8")
+    dest.mkdir(exist_ok=False)
+    for name in (".nojekyll", "404.html", "styles.css", "robots.txt", "sitemap.xml",
+                 "lab.js", "explorer.js"):
+        shutil.copyfile(SITE / name, dest / name)
+    with (dest / "index.html").open("x", encoding="utf-8") as output:
+        output.write(html)
     print(len(cases), "synthetic cases verified", VERSIONS)
 
 
@@ -117,9 +122,15 @@ class Handler(BaseHTTPRequestHandler):
             mime = "application/json"
         elif self.path in ("/", "/index.html"):
             content, mime = page("live"), "text/html"
-        elif self.path in ("/explorer.js", "/lab.js", "/styles.css"):
-            content = (SITE / self.path[1:]).read_text(encoding="utf-8")
-            mime = "text/css" if self.path.endswith(".css") else "text/javascript"
+        elif self.path == "/explorer.js":
+            content = (SITE / "explorer.js").read_text(encoding="utf-8")
+            mime = "text/javascript"
+        elif self.path == "/lab.js":
+            content = (SITE / "lab.js").read_text(encoding="utf-8")
+            mime = "text/javascript"
+        elif self.path == "/styles.css":
+            content = (SITE / "styles.css").read_text(encoding="utf-8")
+            mime = "text/css"
         else:
             self.send_error(404)
             return
@@ -135,7 +146,7 @@ class Handler(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     group = parser.add_mutually_exclusive_group(required=True)
-    group.add_argument("--build", type=Path)
+    group.add_argument("--build", action="store_true", help="Create ./plate-pages")
     group.add_argument("--serve", action="store_true")
     args = parser.parse_args()
     if args.serve:
@@ -143,4 +154,4 @@ if __name__ == "__main__":
             print("Open http://127.0.0.1:8765/   Ctrl+C to stop", flush=True)
             server.serve_forever()
     else:
-        build(args.build)
+        build()

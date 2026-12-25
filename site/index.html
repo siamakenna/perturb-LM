@@ -186,11 +186,17 @@
           <details id="baselines">
             <summary>Does a lexical match measure morphology?</summary>
             <p>
-              TF-IDF can match words shared by the query and the gallery. The
-              historical identifier-stripped text can retain gene names. A
-              metadata match alone cannot show that a model recovered a measured
-              phenotype.
+              Identifier-stripped TF-IDF can still match shared gene names.
+              This measures lexical overlap, not biological image understanding.
             </p>
+            <p>
+              The historical CPJUMP1 inventory contains 4,524 QC profiles.
+              It includes 4,190 profiles with valid treatment labels and
+              334 profiles with missing treatment labels. The latter were
+              excluded before splitting. In the strict held-out-plate test,
+              180 of 1,079 queries retained an eligible positive.
+            </p>
+            <a href="https://github.com/siamakenna/perturb-LM/blob/main/docs/PHASE3_ENGINEERING_PLAN.md">Phase 3 engineering plan</a>
           </details>
           <details id="guardrails">
             <summary>What happens when every match is excluded?</summary>
