@@ -19,6 +19,11 @@ export const metadata: Metadata = {
 export default function DashboardPage() {
   return (
     <main id="main" className="pb-10">
+      <aside className="mx-auto max-w-5xl rounded-lg bg-ink p-5 text-sm text-white">
+        Historical prototype snapshot. The 641-query lexical evaluation and pending statuses below
+        predate the strict held-out comparison. See the{" "}
+        <a className="underline" href="https://github.com/siamakenna/perturb-LM/blob/main/docs/benchmark/README.md">current benchmark and coverage</a>.
+      </aside>
       <section className="relative overflow-hidden border-b border-ink/10">
         <div className="grid-field absolute inset-0 opacity-40" aria-hidden="true" />
         <div className="wells-field absolute inset-y-0 right-0 hidden w-1/2 opacity-70 lg:block" aria-hidden="true" />
@@ -30,9 +35,9 @@ export default function DashboardPage() {
                 Benchmark status
               </h1>
               <p className="mt-4 max-w-3xl text-base leading-7 text-ink/68">
-                The Perturb-LM validation ladder. Only baseline rows with completed
-                controls show numeric scores; frozen and projected encoder rows remain
-                pending until real runs are executed and reviewed.
+                This earlier snapshot displays only the baselines whose
+                controls were complete at the time. Other rows retain their original
+                status for reproducibility.
               </p>
             </div>
             <SyntheticDisclaimer />

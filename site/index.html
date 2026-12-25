@@ -3,252 +3,218 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Perturb-LM · Cell Painting retrieval</title>
     <meta
       name="description"
-      content="Perturb LM project dashboard: reproducible text-to-microscopy retrieval baselines, leakage checks, and Phase 3 readiness."
+      content="Explore how plate and well exclusions affect retrieval in a synthetic gallery. Read the Perturb-LM benchmark and reproduce its checks."
     />
-    <meta name="theme-color" content="#0f766e" />
-    <meta property="og:title" content="Perturb LM" />
-    <meta
-      property="og:description"
-      content="A reproducible benchmark ladder for text-to-microscopy perturbation retrieval, with leakage-aware controls before biological claims."
-    />
-    <meta property="og:type" content="website" />
-    <meta property="og:url" content="https://siamakenna.github.io/perturb-LM/" />
-    <meta name="twitter:card" content="summary" />
-    <title>Perturb LM | Reproducible Microscopy Retrieval</title>
+    <meta name="theme-color" content="#142136" />
+    <link rel="canonical" href="https://siamakenna.github.io/perturb-LM/" />
     <link rel="stylesheet" href="./styles.css" />
+    <!--LAB-->
+    <script src="./explorer.js" defer></script>
+    <script src="./lab.js" defer></script>
   </head>
-  <body>
-    <a class="skip-link" href="#main">Skip to content</a>
-    <header class="site-header">
-      <a class="brand" href="#top" aria-label="Perturb LM home">
-        <span class="brand-mark" aria-hidden="true"></span>
-        <span>Perturb LM</span>
-      </a>
-      <nav aria-label="Primary navigation">
-        <a href="#baselines">Baselines</a>
-        <a href="#guardrails">Guardrails</a>
-        <a href="#reproduce">Reproduce</a>
-        <a href="https://github.com/siamakenna/perturb-LM">GitHub</a>
-      </nav>
+  <body id="top">
+    <a class="skip" href="#main">Skip to content</a>
+    <header>
+      <div class="wrap line">
+        <a class="brand" href="#top"
+          ><span aria-hidden="true"></span>Perturb-LM</a
+        >
+        <nav aria-label="Main">
+          <a href="#explore">Explorer</a><a href="#lab">Python lab</a
+          ><a href="#reproduce">Reproduce</a
+          ><a href="https://github.com/siamakenna/perturb-LM">GitHub &nearr;</a>
+        </nav>
+      </div>
     </header>
-
     <main id="main">
-      <section class="hero section-shell">
-        <div class="hero-copy">
-          <p class="status-line">Parser, retrieval, and leakage validation before biological claims.</p>
-          <h1>Reproducible text-to-microscopy perturbation retrieval.</h1>
-          <p class="hero-lede">
-            Perturb LM is building a careful benchmark ladder for high-content microscopy
-            search: first metadata and profile controls, then image and alignment models
-            only after batch, plate, well, and split leakage are measured.
-          </p>
-          <div class="hero-actions" aria-label="Project links">
-            <a class="button primary" href="https://github.com/siamakenna/perturb-LM">View repository</a>
-            <a class="button secondary" href="#reproduce">Run locally</a>
+      <section class="wrap hero" id="explore">
+        <div>
+          <div class="tag">
+            Cell Painting &nbsp; / &nbsp; Retrieval benchmark
           </div>
-        </div>
-
-        <div class="visual-panel" aria-label="Retrieval validation diagram">
-          <svg viewBox="0 0 680 520" role="img" aria-labelledby="visual-title visual-desc">
-            <title id="visual-title">Perturb LM validation ladder</title>
-            <desc id="visual-desc">
-              A static diagram showing text queries, metadata controls, profile retrieval,
-              leakage checks, and future image alignment.
-            </desc>
-            <defs>
-              <linearGradient id="panelGradient" x1="0" x2="1" y1="0" y2="1">
-                <stop offset="0%" stop-color="#eefdfa" />
-                <stop offset="100%" stop-color="#fff7e8" />
-              </linearGradient>
-              <pattern id="dotGrid" width="24" height="24" patternUnits="userSpaceOnUse">
-                <circle cx="4" cy="4" r="1.6" fill="#0f766e" opacity="0.22" />
-              </pattern>
-            </defs>
-            <rect width="680" height="520" rx="24" fill="url(#panelGradient)" />
-            <rect width="680" height="520" rx="24" fill="url(#dotGrid)" />
-            <g fill="none" stroke="#0f172a" stroke-opacity="0.18" stroke-width="2">
-              <path d="M132 130 C 230 70, 345 88, 438 148 S 575 271, 512 356" />
-              <path d="M115 324 C 221 404, 348 421, 502 337" />
-            </g>
-            <g>
-              <circle cx="132" cy="130" r="58" fill="#ffffff" stroke="#99f6e4" stroke-width="3" />
-              <circle cx="132" cy="130" r="24" fill="#0f766e" opacity="0.9" />
-              <circle cx="132" cy="130" r="9" fill="#f59e0b" />
-              <text x="132" y="218" text-anchor="middle">Text query</text>
-            </g>
-            <g>
-              <rect x="265" y="74" width="156" height="112" rx="16" fill="#ffffff" stroke="#d6e4e2" />
-              <text x="343" y="119" text-anchor="middle">Metadata</text>
-              <text x="343" y="145" text-anchor="middle">controls</text>
-            </g>
-            <g>
-              <circle cx="528" cy="165" r="70" fill="#ffffff" stroke="#fde68a" stroke-width="3" />
-              <circle cx="501" cy="146" r="13" fill="#0f766e" />
-              <circle cx="548" cy="132" r="18" fill="#f59e0b" />
-              <circle cx="552" cy="183" r="11" fill="#14b8a6" />
-              <circle cx="511" cy="198" r="8" fill="#334155" />
-              <text x="528" y="270" text-anchor="middle">Profile rows</text>
-            </g>
-            <g>
-              <rect x="86" y="322" width="206" height="108" rx="16" fill="#ffffff" stroke="#d6e4e2" />
-              <text x="189" y="366" text-anchor="middle">Leakage checks</text>
-              <text x="189" y="393" text-anchor="middle">batch · plate · well</text>
-            </g>
-            <g>
-              <rect x="396" y="338" width="196" height="104" rx="16" fill="#0f172a" />
-              <text x="494" y="381" text-anchor="middle" fill="#ffffff">Phase 3 gate</text>
-              <text x="494" y="407" text-anchor="middle" fill="#cbd5e1">models beat controls</text>
-            </g>
-          </svg>
-        </div>
-      </section>
-
-      <section class="status-grid section-shell" aria-label="Project phase status">
-        <article>
-          <span>Phase 1</span>
-          <h2>Pipeline scaffold</h2>
-          <p>RxRx parser support, manifests, query generation, aggregation, metrics, and synthetic CI.</p>
-        </article>
-        <article>
-          <span>Phase 2</span>
-          <h2>Real profile baselines</h2>
-          <p>Local JUMP CPJUMP1 profile retrieval, text-to-profile controls, and leakage diagnostics.</p>
-        </article>
-        <article>
-          <span>Phase 3</span>
-          <h2>Engineering ready</h2>
-          <p>The frozen-encoder experiment is specified and guarded, but its real learned result remains pending.</p>
-        </article>
-      </section>
-
-      <section id="baselines" class="section-shell split-section">
-        <div>
-          <p class="section-label">Current Real-Data Control</p>
-          <h2>Text-to-profile retrieval is now measured against stricter baselines.</h2>
+          <h1>Can the right match <em>survive the split?</em></h1>
           <p>
-            The full metadata baseline is intentionally easy because it includes direct perturbation
-            identifiers. The identifier-stripped baseline removes those direct identifiers from candidate
-            text and is the more honest control for future model work.
+            Before ranking a microscopy profile, check whether its treatment
+            appears anywhere else in the gallery. Change the exclusions to see
+            which matches remain.
           </p>
-          <p>
-            The inventory contains 4,524 QC profiles and 904 morphology features. Scored retrieval uses
-            4,190 profiles with valid treatment labels; 334 profiles with missing treatment labels are
-            excluded explicitly. All 641 lexical queries are evaluable.
-          </p>
+          <a
+            class="action"
+            href="https://github.com/siamakenna/perturb-LM/blob/main/docs/benchmark/README.md"
+            >Read the benchmark &nearr;</a
+          >
+          <a class="secondary" href="#lab">Test NumPy + sklearn ↓</a>
         </div>
-        <div class="table-wrap" role="region" aria-label="JUMP text-to-profile baseline results" tabindex="0">
-          <table>
-            <thead>
-              <tr>
-                <th>Mode</th>
-                <th>mAP</th>
-                <th>Hit@1</th>
-                <th>Hit@5</th>
-                <th>Hit@10</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td>Full metadata TF-IDF</td>
-                <td>0.9952</td>
-                <td>0.9906</td>
-                <td>0.9938</td>
-                <td>0.9984</td>
-              </tr>
-              <tr>
-                <td>Identifier-stripped TF-IDF</td>
-                <td>0.2513</td>
-                <td>0.2512</td>
-                <td>0.8549</td>
-                <td>0.9657</td>
-              </tr>
-              <tr>
-                <td>Random</td>
-                <td>0.0034</td>
-                <td>0.0019</td>
-                <td>0.0081</td>
-                <td>0.0144</td>
-              </tr>
-              <tr>
-                <td>Shuffled-label</td>
-                <td>0.0018</td>
-                <td>0.0009</td>
-                <td>0.0081</td>
-                <td>0.0175</td>
-              </tr>
-            </tbody>
-          </table>
+        <article aria-labelledby="gallery">
+          <div class="line">
+            <h2 id="gallery">Plate explorer</h2>
+            <b class="flag">Synthetic</b>
+          </div>
+          <p class="hint">Choose a query well on plate A.</p>
+          <noscript
+            >Enable JavaScript to explore simulated wells. The benchmark and
+            replay guides below work without it.</noscript
+          >
+          <div id="interactive" hidden>
+            <div id="plates"></div>
+            <div class="legend">
+              <span>◎ Query</span><span>● Match</span><span>× Excluded</span
+              ><span>○ Other</span>
+            </div>
+            <fieldset>
+              <legend>Exclude candidates sharing the query’s</legend>
+              <label><input type="checkbox" id="plate" checked /> Plate</label>
+              <label
+                ><input type="checkbox" id="well" checked /> Well
+                coordinate</label
+              >
+              <button id="reset">Reset</button>
+            </fieldset>
+            <div role="status" aria-atomic="true">
+              <strong id="score"></strong><span id="reason"></span>
+            </div>
+          </div>
+        </article>
+      </section>
+      <section id="lab" class="wrap" aria-labelledby="lab-title">
+        <div class="line">
+          <div>
+            <div class="tag">Synthetic profiles · 6 features</div>
+            <h2 id="lab-title">NumPy &amp; scikit-learn</h2>
+          </div>
+          <a href="#explore">Change well or exclusions ↑</a>
+        </div>
+        <p id="runtime">
+          Build the interactive page with tools/plate_lab/lab.py or start its
+          local server to enable numerical comparison.
+        </p>
+        <div hidden id="controls">
+          <div class="settings">
+            <label
+              >Mapping<select id="mapping">
+                <option value="cosine">Direct cosine</option>
+                <option value="ridge1" selected>Ridge · α = 1</option>
+                <option value="ridge100">Ridge · α = 100</option>
+              </select></label
+            >
+            <label
+              >Position effect<select id="bias">
+                <option value="0">None</option>
+                <option value="1">Moderate</option>
+                <option value="2">Strong</option>
+              </select></label
+            >
+            <label
+              >Show ranks<select id="limit">
+                <option>5</option>
+                <option>10</option>
+                <option value="36">All</option>
+              </select></label
+            >
+            <button class="action" id="save">Export JSON ↓</button>
+          </div>
+          <p id="state" aria-live="polite"></p>
+          <div id="output" hidden>
+            <div class="stats">
+              <div>NumPy AP<b id="np"></b></div>
+              <div>scikit-learn AP<b id="sk"></b></div>
+              <div>Largest score gap<b id="gap"></b></div>
+              <div>Precision at shown depth<b id="precision"></b></div>
+            </div>
+            <h3>Query vector after mapping</h3>
+            <div id="vector"></div>
+            <h3>Ranked wells</h3>
+            <div class="legend2">
+              Teal marks a matching treatment. Violet marks other treatments.
+              Bars extend from zero toward −1 or +1.
+            </div>
+            <div id="ranking"></div>
+          </div>
+          <details>
+            <summary>How the two calculations work</summary>
+            <p>
+              Both implementations use the same simulated vectors. Direct cosine
+              compares them without training. Ridge learns a linear map from 48
+              separate synthetic training pairs. Increasing α shrinks the
+              coefficients. A position effect adds a shared signal to wells at
+              the same coordinate.
+            </p>
+            <p>
+              NumPy solves the ridge normal equations and divides dot products
+              by vector norms. scikit-learn uses Ridge with an SVD solver and
+              cosine_similarity. Both rank individual wells, unlike the frozen
+              treatment-level benchmark. Matching treatments may occur more than
+              once.
+            </p>
+            <p>
+              Average precision (AP) averages precision at positive score
+              thresholds. Without a positive, AP is undefined. Changing the
+              displayed depth affects precision at that depth only. Both
+              pipelines check every rank, AP when defined, and each score with
+              an absolute tolerance of 10⁻¹⁰.
+            </p>
+          </details>
         </div>
       </section>
-
-      <section id="guardrails" class="section-shell guardrails">
-        <div>
-          <p class="section-label">Scientific Guardrails</p>
-          <h2>What the project can say right now.</h2>
+      <section class="band" id="reproduce">
+        <div class="wrap">
+          <div class="tag">Research guide</div>
+          <h2>From example to evidence</h2>
+          <div class="paths">
+            <a
+              href="https://github.com/siamakenna/perturb-LM/blob/main/docs/EVALUATION_PROTOCOL.md"
+              ><b>01 &nbsp; / &nbsp; Design &nearr;</b>
+              <h3>Define a match</h3>
+              Check how the split, gallery and labels determine eligibility.</a
+            >
+            <a
+              href="https://github.com/siamakenna/perturb-LM/blob/main/research/perturblm_replay/README.md"
+              ><b>02 &nbsp; / &nbsp; Reproduce &nearr;</b>
+              <h3>Replay on CPU</h3>
+              Set up a pinned environment and start with synthetic checks.</a
+            >
+            <a
+              href="https://github.com/siamakenna/perturb-LM/blob/main/docs/benchmark/publication-audit.md"
+              ><b>03 &nbsp; / &nbsp; Review &nearr;</b>
+              <h3>Check the claims</h3>
+              Separate software agreement from independent validation.</a
+            >
+          </div>
+          <details id="baselines">
+            <summary>Does a lexical match measure morphology?</summary>
+            <p>
+              Identifier-stripped TF-IDF can still match shared gene names.
+              This measures lexical overlap, not biological image understanding.
+            </p>
+            <p>
+              The historical CPJUMP1 inventory contains 4,524 QC profiles.
+              It includes 4,190 profiles with valid treatment labels and
+              334 profiles with missing treatment labels. The latter were
+              excluded before splitting. In the strict held-out-plate test,
+              180 of 1,079 queries retained an eligible positive.
+            </p>
+            <a href="https://github.com/siamakenna/perturb-LM/blob/main/docs/PHASE3_ENGINEERING_PLAN.md">Phase 3 engineering plan</a>
+          </details>
+          <details id="guardrails">
+            <summary>What happens when every match is excluded?</summary>
+            <p>
+              Average precision (AP) is undefined for that query. Report the
+              number of evaluable queries alongside the mean. The toy plates
+              above illustrate eligibility only. They contain no model
+              predictions.
+            </p>
+          </details>
         </div>
-        <div class="guardrail-list">
-          <article>
-            <h3>Validated</h3>
-            <p>Real local JUMP profile files can be audited, indexed, queried, and reported with controls.</p>
-          </article>
-          <article>
-            <h3>Measured</h3>
-            <p>Same-treatment retrieval is compared with random and shuffled-label baselines.</p>
-          </article>
-          <article>
-            <h3>Limited</h3>
-            <p>Current local data has one inferred batch, so batch generalization remains outside the current evidence.</p>
-          </article>
-          <article>
-            <h3>Not claimed</h3>
-            <p>Public results are parser, baseline, leakage, and reproducibility validation, not biological image understanding or final natural-language retrieval.</p>
-          </article>
-        </div>
-      </section>
-
-      <section id="phase3" class="section-shell next-gate">
-        <div>
-          <p class="section-label">Phase 3 Gate</p>
-          <h2>What must be true before stronger model claims.</h2>
-        </div>
-        <div class="gate-panel">
-          <ul>
-            <li>Run the same benchmark on broader batches or datasets.</li>
-            <li>Beat identifier-stripped metadata controls, not only random baselines.</li>
-            <li>Report held-out plate, batch, well, and perturbation behavior.</li>
-            <li>Keep raw data, generated reports, embeddings, and indexes outside git.</li>
-          </ul>
-        </div>
-      </section>
-
-      <section id="reproduce" class="section-shell reproduce">
-        <div>
-          <p class="section-label">Reproducibility Path</p>
-          <h2>Run the safe baseline workflow locally.</h2>
-        </div>
-        <ol class="steps">
-          <li><code>python scripts/run_phase2_jump_smoke.py</code></li>
-          <li><code>python scripts/audit_jump_pilot.py --summary-only --max-columns-to-print 20</code></li>
-          <li><code>python scripts/build_jump_profile_index.py</code></li>
-          <li><code>python scripts/run_jump_profile_diagnostics.py --filtered-presets</code></li>
-          <li><code>python scripts/run_jump_text_profile_retrieval.py</code></li>
-          <li><code>python scripts/make_phase2_jump_report.py --out outputs/jump_pilot_phase2_report.md</code></li>
-        </ol>
       </section>
     </main>
-
-    <footer class="site-footer">
-      <p>Data, embeddings, indexes, model weights, raw images, and generated outputs stay out of git.</p>
-      <div>
-        <a href="https://github.com/siamakenna/perturb-LM">GitHub</a>
-        <a href="https://github.com/siamakenna/perturb-LM/blob/main/docs/PHASE2_REAL_BASELINE_STATUS.md">Baseline status</a>
-        <a href="https://github.com/siamakenna/perturb-LM/blob/main/docs/EVALUATION_PROTOCOL.md">Protocol</a>
-        <a href="https://github.com/siamakenna/perturb-LM/blob/main/docs/DATA_PROVENANCE.md">Provenance</a>
-        <a href="https://github.com/siamakenna/perturb-LM/blob/main/docs/PHASE3_ENTRY_CRITERIA.md">Phase 3 criteria</a>
-        <a href="https://github.com/siamakenna/perturb-LM/blob/main/docs/PHASE3_ENGINEERING_PLAN.md">Engineering plan</a>
-      </div>
+    <footer class="wrap line">
+      <a class="brand" href="#top">Perturb-LM ↑</a
+      ><a href="https://github.com/siamakenna/perturb-LM/issues"
+        >Research issues &nearr;</a
+      >
     </footer>
   </body>
 </html>

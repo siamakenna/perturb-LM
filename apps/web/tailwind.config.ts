@@ -8,8 +8,8 @@ const config: Config = {
         ink: "#142136",
         paper: "#f7f4ee",
         mist: "#ece7dc",
-        teal: "#1f8a83",
-        violet: "#6a5ad7",
+        teal: "#006c66",
+        violet: "#5945b4",
       },
       boxShadow: {
         soft: "0 24px 80px rgba(20, 33, 54, 0.10)",

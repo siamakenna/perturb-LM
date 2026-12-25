@@ -30,14 +30,19 @@ const sections = [
     "Metrics are reported at the perturbation level with total query counts, evaluable query counts, Hit@K, Recall@K, mAP, enrichment over random, and query-bootstrap uncertainty.",
   ],
   [
-    "Next experiment",
-    "The planned model test freezes a biomedical text encoder and trains a lightweight projection into the morphology-profile space. Learned model results are pending.",
+    "Historical alignment plan",
+    "This prototype recorded a plan to freeze a biomedical text encoder and fit a projection into profile space. See the linked benchmark for the subsequent comparison.",
   ],
 ];
 
 export default function MethodsPage() {
   return (
     <main id="main" className="mx-auto max-w-5xl px-4 py-16 sm:px-6 lg:px-8">
+      <aside className="mx-auto max-w-5xl rounded-lg bg-ink p-5 text-sm text-white">
+        Historical prototype snapshot. The 641-query lexical evaluation and pending statuses below
+        predate the strict held-out comparison. See the{" "}
+        <a className="underline" href="https://github.com/siamakenna/perturb-LM/blob/main/docs/benchmark/README.md">current benchmark and coverage</a>.
+      </aside>
       <h1 className="text-5xl font-semibold leading-tight">Methods overview</h1>
       <p className="mt-5 max-w-3xl text-lg leading-8 text-ink/70">
         This page summarizes the public-safe benchmark methods. It intentionally
