@@ -25,8 +25,16 @@ outputs/jump_pilot_index/runtime_log.json
 outputs/jump_pilot_index/embeddings.npy
 outputs/jump_pilot_index/id_mapping.csv
 outputs/jump_pilot_index/profile_metadata.csv
-outputs/jump_pilot_index/sklearn_nearest_neighbors.pkl
+outputs/jump_pilot_index/sklearn_nearest_neighbors.json
 ```
+
+The JSON specification binds the dataset, identifier column, embedding matrix
+and row mapping using SHA-256. Loaders rebuild the brute-force cosine index
+from validated numeric arrays. They ignore legacy pickle sidecars. Older
+artifacts lack this checksum binding and need independent provenance checks.
+Use fresh output directories. This follows the [scikit-learn persistence
+guidance](https://scikit-learn.org/stable/model_persistence.html) and
+[NumPy array loading guidance](https://numpy.org/doc/stable/reference/generated/numpy.load.html).
 
 `artifact_manifest.json` records the input profile paths, file sizes, generated
 output paths, row count, numeric feature count, embedding dimension, index type,

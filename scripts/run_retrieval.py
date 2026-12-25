@@ -18,7 +18,7 @@ from perturb_lm.retrieval.search import run_retrieval, write_retrieval_outputs
 def load_table(path: Path) -> pd.DataFrame:
     if path.suffix == ".parquet":
         return pd.read_parquet(path)
-    return pd.read_csv(path)
+    return pd.read_csv(path, dtype={"site_id": str, "query_id": str}, keep_default_na=False)
 
 
 def main() -> None:
