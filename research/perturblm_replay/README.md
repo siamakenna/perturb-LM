@@ -1,0 +1,89 @@
+# Reproduce the CPU analyses
+
+Use the same commands from a full repository checkout or the portable bundle's `source/` directory. Run the blocks in one Bash session, starting in the directory containing `src/` and `research/`. No scheduler, external model service, accelerator or connection to the original computer is required. The tests need no research files. Scientific runs require independently obtained inputs.
+
+## 1 · Prepare the environment
+
+The tested system used CPython 3.12.16 on Apple silicon and PyTorch 2.8.0 on the CPU. The historical reference used Linux x86-64. Install curl for the HTTPS redirects used by the RxRx3-core provider. Use a native filesystem that supports hard links, with several GB available for the environment and private outputs. Choose a checkout outside the data root.
+
+```bash
+set -eu
+umask 077
+R=research/perturblm_replay
+BASE="$HOME/perturblm-private"
+mkdir -p "$BASE"
+DATA="$BASE/data"
+PRIVATE=$(mktemp -d "$BASE/run.XXXXXXXX")
+printf 'Keep this private run directory for comparison → %s\n' "$PRIVATE"
+python3.12 -m venv "$PRIVATE/env"
+source "$PRIVATE/env/bin/activate"
+export PYTHONPATH="$PWD/src" PYTHONNOUSERSITE=1 PYTHONDONTWRITEBYTECODE=1
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+export VECLIB_MAXIMUM_THREADS=1 PYTHONHASHSEED=0 PYTEST_DISABLE_PLUGIN_AUTOLOAD=1
+python -m pip install -r "$R/requirements.txt" -r "$R/torch-deps.txt"
+case "$(uname -s)-$(uname -m)" in
+  Darwin-arm64) python -m pip install --no-deps torch==2.8.0 ;;
+  Linux-x86_64) python -m pip install --no-deps --index-url https://download.pytorch.org/whl/cpu torch==2.8.0+cpu ;;
+  *) echo 'Use a supported CPU platform for the grouped validation.' >&2; exit 1 ;;
+esac
+python -m pip check
+python -m pytest -p no:cacheprovider -q "$R" research/strict_support_audit
+```
+
+For the pilot, precision and sensitivity checks alone, omit the PyTorch block and run tests only under `"$R/rx"`, `"$R/sensitivity"` and `"$R/test_inputs.py"`. Keep the same core pins. Tests use synthetic data and fixed manifest metadata. A clean test run does not validate biological findings.
+
+## 2 · Get the exact inputs
+
+Review the [source and use notes](SOURCES.md). The following requests retrieve the twelve CPJUMP1 profiles, the human UniProtKB snapshot and the HGNC complete set. For a CP-only run select just `--parts cp`.
+
+```bash
+python "$R/inputs.py" --data-root "$DATA" --parts cp uniprot hgnc --fetch
+```
+
+**Only when authorized to download and use RxRx3-core on this device**, acquire the three pinned files and run the offline check on all 17 inputs.
+
+```bash
+python "$R/inputs.py" --data-root "$DATA" --parts rx --fetch --rx-authorized
+python "$R/inputs.py" --data-root "$DATA" --parts cp uniprot hgnc rx
+```
+
+The complete set is 2,063,098,841 bytes. The checker validates manifest digests, sizes and SHA-256 hashes. It refuses an existing mismatched file. Network fetching is explicit and does not read account credentials. If a provider requires authentication, use its approved client outside the checkout and place the exact files in the paths below. Never paste signed URLs or credentials into source or logs.
+
+| Relative to `$DATA` | Source of expected paths and digests |
+| --- | --- |
+| `cp/profiles/…` | Prepend `cp/` to the paths in [cp.json](manifests/cp.json) |
+| `rx/…` | Prepend `rx/` to each local name in [rx.tsv](manifests/rx.tsv). Rename the metadata file to `rx.csv` |
+| `human.tsv` and `hgnc_complete_set.txt` | Exact uncompressed snapshots specified in [inputs.py](inputs.py) |
+
+The UniProt service can change its live response. The HGNC object generation may expire. Preserve the original digest if either source changes. Record the missing snapshot and run the unaffected analyses. A newer snapshot requires a separately versioned experiment.
+
+## 3 · Execute independent analyses
+
+Each command needs a fresh output name. Do not run with Python optimizations. The support census and grouped runs need only CPJUMP1. The three precision runs need only RxRx3-core. The language pilot depends on CPJUMP1, RxRx3-core and UniProt. Sensitivity requires the completed pilot and HGNC. Multiple numerical jobs may put pressure on memory, so these commands run sequentially.
+
+```bash
+python research/strict_support_audit/census.py "$DATA/cp" "$PRIVATE/support"
+python "$R/cp/grouped.py" --data-root "$DATA" --output "$PRIVATE/cp-smoke" --smoke
+python "$R/cp/grouped.py" --data-root "$DATA" --output "$PRIVATE/cp-full" --workers 2
+python "$R/rx/pilot.py" --data-root "$DATA" --out "$PRIVATE/language"
+python "$R/rx/precision.py" --data-root "$DATA" --out "$PRIVATE/t1" --dtype float32 --threads 1
+python "$R/rx/precision.py" --data-root "$DATA" --out "$PRIVATE/t2" --dtype float32 --threads 2
+python "$R/rx/precision.py" --data-root "$DATA" --out "$PRIVATE/double" --dtype float64 --threads 2
+python "$R/rx/compare.py" --root "$PRIVATE" --out "$PRIVATE/summary"
+python "$R/sensitivity/run.py" --data-root "$DATA" --language "$PRIVATE/language" \
+  --hgnc "$DATA/hgnc_complete_set.txt" --out "$PRIVATE/sensitivity"
+python "$R/sensitivity/report.py" --root "$PRIVATE/sensitivity" --out "$PRIVATE/diagnostics"
+```
+
+## 4 · Interpret the checks
+
+| Analysis | What to inspect | Interpretation |
+| --- | --- | --- |
+| [Support census](../strict_support_audit/README.md) | `support/summary.json` | Metadata-only scores. The fixed split should recover 180 of 1,079 queries with mean AP 0.1574074074074074. |
+| [Grouped validation](cp/README.md) | `cp-full/summary.json` | Inspect support before comparing treatment macro means. Validation splits overlap. |
+| [Pilot and precision](rx/README.md) | `summary/verification.json` | Independent AP reconstruction and differences between local precision settings. Preserve any disagreement with historical references. |
+| [Sensitivity](sensitivity/README.md) | `sensitivity/completed.json` | Verify full refits completed before reading the [aggregate figure](sensitivity/REPORT.md). |
+
+If you have an aggregate fingerprint reference, run `python "$R/rx/fingerprint.py" --root "$PRIVATE" --reference "$REFERENCE"`. A mismatch reports affected arrays and exits nonzero. This checks exact agreement. An array digest cannot count changes within an array or certify a numeric tolerance when unequal.
+
+Regenerate the [score-blind review worklist](rx/REVIEW.md) with `python "$R/rx/review.py" --language "$PRIVATE/language" --out "$PRIVATE/review"`. The provisional annotation screen still requires independent human review. These analyses leave benchmark definitions unchanged. Keep raw inputs, review queues, caches, trained outputs, private receipts and all record-level results outside the repository and transfer package.
