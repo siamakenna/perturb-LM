@@ -84,3 +84,30 @@ source contracts requires updating the packaged snapshots in the same reviewed
 change. Historical contracts and production execution gates remain in force.
 Repository planning/Slurm scripts and frozen-result verification still require
 an explicit source checkout; the installed estimator/image API does not.
+
+
+## Numerical and reporting contracts
+
+Use `GallerySimilarityTransformer().fit(gallery).transform(queries)` for a standard
+scikit-learn transformation into cosine scores. Columns preserve gallery order.
+The existing `RetrievalEstimator.predict` returns the same matrix. The generic
+sparse predictor check in scikit-learn expects a vector of predictions.
+The [numerical tests](../tests/test_numeric_contracts.py) run the upstream checks
+on the transformer and test both APIs against the same rectangular matrix.
+Random and shuffled controls depend on batch order.
+
+Use the same named DataFrame columns in the same order throughout a run.
+Arrays and sparse matrices are positional. A single morphology target retains
+shape `(n_queries, 1)`. A failed refit invalidates previous learned state.
+Refit after a parameter change, including changes inside a benchmark pipeline.
+Neural checkpoints are bound to source and training inputs. Use a fresh path
+after upgrading. The final objective is evaluated at the returned weights.
+
+For a paired treatment analysis, attach the prespecified cluster membership to
+each per-query table by joining on `query_id`, with `validate="one_to_one"` and
+a left join. Verify complete membership in both arms. For a custom identity,
+set `treatment_column` to the actual grouping field. Keep these keyed tables
+private. Select `resampling_unit` and `estimand` explicitly. The main metrics
+remain query means. `paired_estimand` names the weighting of `paired_difference`
+and the interval, which use the same eligible pairs. See the
+[publication audit](benchmark/publication-audit.md) for interpretation.

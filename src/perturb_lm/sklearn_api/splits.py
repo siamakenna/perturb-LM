@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass
 
 import pandas as pd
@@ -24,6 +25,30 @@ FILTER_FIELDS = {
     "same_batch": ("dataset", "batch"),
     "same_source": ("source",),
 }
+
+
+def identity_value(value):
+    """Use the relevance contract's case-preserving normalization for biological keys."""
+    return unicodedata.normalize("NFKC", str(value)).strip()
+
+
+def _group_keys(frame, fields):
+    biological = {
+        "treatment",
+        "gene",
+        "compound",
+        "species",
+        "perturbation_type",
+        "dose",
+        "timepoint",
+    }
+    return {
+        tuple(
+            identity_value(x) if key in biological else x
+            for key, x in zip(fields, row, strict=True)
+        )
+        for row in frame.loc[:, list(fields)].itertuples(index=False, name=None)
+    }
 
 
 @dataclass(frozen=True)
@@ -51,8 +76,8 @@ class SplitSpec:
                 raise ValueError("Split requires nonempty train and test partitions")
             if any(f not in frame or not frame[f].map(present).all() for f in fields):
                 raise ValueError(f"Split requires nonmissing fields: {fields}")
-        train_keys = set(train.loc[:, list(fields)].itertuples(index=False, name=None))
-        test_keys = set(test.loc[:, list(fields)].itertuples(index=False, name=None))
+        train_keys = _group_keys(train, fields)
+        test_keys = _group_keys(test, fields)
         if train_keys & test_keys:
             raise ValueError(f"Train/test leakage in {self.kind}")
         if self.group_fields:
@@ -61,10 +86,7 @@ class SplitSpec:
                     f not in frame or not frame[f].map(present).all() for f in self.group_fields
                 ):
                     raise ValueError("Split group fields must be nonmissing")
-            groups = [
-                set(frame.loc[:, list(self.group_fields)].itertuples(index=False, name=None))
-                for frame in (train, test)
-            ]
+            groups = [_group_keys(frame, self.group_fields) for frame in (train, test)]
             if groups[0] & groups[1]:
                 raise ValueError("Train/test replicate group leakage")
         # Sites/images from one physical well cannot straddle train and test.
@@ -99,7 +121,11 @@ def candidate_exclusions(
     reasons = []
     for _, candidate in candidates.iterrows():
         row_reasons = []
-        if query.get("record_id") == candidate.get("record_id"):
+        if (
+            present(query.get("record_id"))
+            and present(candidate.get("record_id"))
+            and query["record_id"] == candidate["record_id"]
+        ):
             row_reasons.append("same_record")
         if required_field is not None and not present(candidate.get(required_field)):
             row_reasons.append(f"missing_candidate_{required_field}")
@@ -107,6 +133,9 @@ def candidate_exclusions(
             fields = FILTER_FIELDS[rule]
             if any(not present(query.get(f)) or not present(candidate.get(f)) for f in fields):
                 row_reasons.append(f"missing_metadata:{rule}")
+            elif rule == "same_treatment":
+                if identity_value(query["treatment"]) == identity_value(candidate["treatment"]):
+                    row_reasons.append(rule)
             elif all(
                 canonical_well(query[f]) == canonical_well(candidate[f])
                 if f == "well"

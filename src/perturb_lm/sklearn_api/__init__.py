@@ -11,6 +11,7 @@ from perturb_lm.sklearn_api.datasets import (
 )
 from perturb_lm.sklearn_api.estimators import (
     AlignmentEstimator,
+    GallerySimilarityTransformer,
     MorphologyEmbedder,
     RetrievalEstimator,
     TfidfTextEmbedder,
@@ -32,6 +33,7 @@ from perturb_lm.sklearn_api.workers import (
 
 __all__ = [
     "AlignmentEstimator",
+    "GallerySimilarityTransformer",
     "AdapterConfig",
     "aggregate_results",
     "AssetSpec",

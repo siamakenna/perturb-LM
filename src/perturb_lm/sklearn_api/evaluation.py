@@ -115,14 +115,16 @@ class MetricEvaluator(BaseEstimator):
             gallery["score"] = scores[i, keep]
             if self.retrieval_unit == "treatment":
                 # Filter constituent wells first; equal-weight mean score per treatment.
-                gallery = gallery.groupby(label, as_index=False, sort=True).score.mean()
+                gallery = gallery.groupby(
+                    label, as_index=False, sort=True, observed=True
+                ).score.mean()
                 gallery["record_id"] = gallery[label]
             reason = None
             if self.relevance is None and not present(query.get("treatment")):
                 reason = "missing_query_treatment"
             if self.relevance is not None and not present(query.get(label)):
                 reason = "missing_query_relevance_identity"
-            positive = gallery[label].eq(query.get(label)).to_numpy()
+            positive = gallery[label].eq(query.get(label)).fillna(False).to_numpy(dtype=bool)
             if reason is None and not positive.any():
                 reason = "no_positive_after_filtering"
             row["n_candidates"] = len(gallery)
@@ -136,7 +138,7 @@ class MetricEvaluator(BaseEstimator):
                 row.update(evaluable=True, exclusion_reason=None)
                 row["average_precision"] = float(average_precision_score(positive, gallery.score))
                 ranked = gallery.sort_values(["score", "record_id"], ascending=[False, True])
-                ranked_positive = ranked[label].eq(query[label]).to_numpy()
+                ranked_positive = ranked[label].eq(query[label]).to_numpy(dtype=bool)
                 for k in self.top_k:
                     count = int(ranked_positive[:k].sum())
                     row[f"hit_at_{k}"] = float(count > 0)
@@ -235,8 +237,16 @@ class QueryBootstrap(BaseEstimator):
             if "evaluable" in frame:
                 if not frame.evaluable.map(lambda x: isinstance(x, (bool, np.bool_))).all():
                     raise ValueError("evaluable must contain booleans")
-                series = series.where(frame.set_index("query_id").evaluable)
-            return series.where(np.isfinite(series))
+                flags = frame.set_index("query_id").evaluable.reindex(series.index)
+                if (flags & ~np.isfinite(series)).any():
+                    raise ValueError("An evaluable query requires a finite metric")
+                series = series.where(flags)
+            if np.isinf(series).any():
+                raise ValueError("Infinite metrics are invalid")
+            if metric == "average_precision" or metric.startswith(("hit_at_", "recall_at_")):
+                if ((series < 0) | (series > 1)).any():
+                    raise ValueError("Retrieval metrics must be between zero and one")
+            return series
 
         first = eligible(values)
         n_total = len(first)

@@ -20,7 +20,7 @@ from perturb_lm.engineering.artifacts import (
 )
 from perturb_lm.engineering.runtime import RuntimeLogger, write_runtime_log
 from perturb_lm.retrieval.embeddings import EmbeddingLoadResult, normalize_embeddings
-from perturb_lm.retrieval.index import build_sklearn_index, save_sklearn_index
+from perturb_lm.retrieval.index import INDEX_FORMAT, build_sklearn_index, save_sklearn_index
 
 DATASET = "jump_pilot"
 SOURCE_REPO_URL = "https://github.com/jump-cellpainting/2024_Chandrasekaran_NatureMethods_CPJUMP1"
@@ -449,6 +449,7 @@ def build_jump_profile_index(
     ]
 
     metadata = {
+        "index_format": INDEX_FORMAT,
         "dataset": DATASET,
         "local_data_root": str(root),
         "input_profile_file_path": str(loaded_paths[0]) if loaded_paths else "",

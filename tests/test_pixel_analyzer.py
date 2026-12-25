@@ -156,3 +156,13 @@ def test_tiff_axes_not_guessed(tmp_path):
 
     with pytest.raises(ValueError, match="explicit axes"):
         read_tiff_chw(tmp_path / "unused.tif", axes="TCZYX")
+
+
+def test_failed_image_refit_drops_fitted_state(images):
+    from sklearn.utils.validation import check_is_fitted
+
+    model = PixelMorphologyTransformer().fit(images)
+    with pytest.raises(ValueError):
+        model.fit([])
+    with pytest.raises(NotFittedError):
+        check_is_fitted(model)

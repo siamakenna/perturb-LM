@@ -11,14 +11,21 @@ from sklearn.metrics.pairwise import cosine_similarity
 from sklearn.preprocessing import StandardScaler
 from sklearn.utils.validation import check_array, check_is_fitted
 
+from perturb_lm.sklearn_api._validation import (
+    check_pairing,
+    check_parameters,
+    fresh_fit,
+    has_variation,
+    numeric_features,
+)
+from perturb_lm.sklearn_api.datasets import present
 
-def _remember_parameters(estimator):
-    estimator.fitted_params_ = estimator.get_params(deep=False).copy()
 
-
-def _check_parameters(estimator):
-    if estimator.get_params(deep=False) != estimator.fitted_params_:
-        raise ValueError("Parameters changed after fit; refit on training/reference data")
+def _symbols(values):
+    values = np.asarray(values, dtype=object)
+    if values.ndim != 1:
+        raise ValueError("Exact-gene lookup expects one-dimensional gene symbols")
+    return np.asarray([str(value) if present(value) else "" for value in values], dtype=str)
 
 
 class TfidfTextEmbedder(TransformerMixin, BaseEstimator):
@@ -26,16 +33,15 @@ class TfidfTextEmbedder(TransformerMixin, BaseEstimator):
         self.analyzer = analyzer
         self.ngram_range = ngram_range
 
+    @fresh_fit
     def fit(self, X, y=None):
-        self.__dict__.pop("vectorizer_", None)
         vectorizer = TfidfVectorizer(analyzer=self.analyzer, ngram_range=self.ngram_range).fit(X)
         self.vectorizer_ = vectorizer
-        _remember_parameters(self)
         return self
 
     def transform(self, X):
         check_is_fitted(self, "vectorizer_")
-        _check_parameters(self)
+        check_parameters(self)
         return self.vectorizer_.transform(X)
 
 
@@ -45,29 +51,18 @@ class MorphologyEmbedder(TransformerMixin, BaseEstimator):
     def __init__(self, standardize: bool = True):
         self.standardize = standardize
 
+    @fresh_fit
     def fit(self, X, y=None):
-        self.__dict__.pop("scaler_", None)
-        self.__dict__.pop("feature_names_in_", None)
         if not isinstance(self.standardize, (bool, np.bool_)):
             raise ValueError("standardize must be boolean")
-        columns = tuple(X.columns) if hasattr(X, "columns") else None
-        X = check_array(X)
-        self.n_features_in_ = X.shape[1]
+        X = numeric_features(self, X, reset=True)
         self.scaler_ = StandardScaler(with_mean=self.standardize, with_std=self.standardize).fit(X)
-        if columns is not None:
-            self.feature_names_in_ = np.asarray(columns, dtype=object)
-        _remember_parameters(self)
         return self
 
     def transform(self, X):
         check_is_fitted(self, "scaler_")
-        _check_parameters(self)
-        if hasattr(X, "columns") and hasattr(self, "feature_names_in_"):
-            if tuple(X.columns) != tuple(self.feature_names_in_):
-                raise ValueError("Morphology column order differs from fit")
-        X = check_array(X)
-        if X.shape[1] != self.n_features_in_:
-            raise ValueError("Morphology dimension differs from fitted representation")
+        check_parameters(self)
+        X = numeric_features(self, X, reset=False)
         return self.scaler_.transform(X)
 
 
@@ -98,15 +93,16 @@ class AlignmentEstimator(TransformerMixin, BaseEstimator):
         self.learning_rate = learning_rate
         self.temperature = temperature
 
+    @fresh_fit
     def fit(self, X, y, *, group_ids=None, checkpoint=None):
-        self.__dict__.pop("model_", None)
-        X = check_array(X, accept_sparse=True)
+        check_pairing(X, y)
+        check_pairing(X, group_ids)
+        X = numeric_features(self, X, reset=True, sparse=True)
         y = check_array(y)
         if len(y) != X.shape[0]:
             raise ValueError("Alignment requires paired text and morphology rows")
-        self.n_features_in_ = X.shape[1]
         self.n_outputs_ = y.shape[1]
-        if len(y) < 2 or not np.any(np.std(y, axis=0) > 1e-12):
+        if len(y) < 2 or not has_variation(y):
             raise ValueError("Degenerate morphology training targets")
         if self.method == "unaligned_cosine":
             if self.n_features_in_ != self.n_outputs_:
@@ -145,18 +141,17 @@ class AlignmentEstimator(TransformerMixin, BaseEstimator):
             "n_training_rows": len(y),
             "neural_state": getattr(self.model_, "state_metadata_", None),
         }
-        _remember_parameters(self)
         return self
 
     def transform(self, X):
         check_is_fitted(self, "model_")
-        _check_parameters(self)
-        X = check_array(X, accept_sparse=True)
-        if X.shape[1] != self.n_features_in_:
-            raise ValueError("Text dimension differs from fitted alignment")
+        check_parameters(self)
+        X = numeric_features(self, X, reset=False, sparse=True)
         if self.model_ is None:
             return _dense(X)
-        return self.model_.predict(_dense(X) if self.method != "ridge" else X)
+        prediction = self.model_.predict(_dense(X) if self.method != "ridge" else X)
+        # Ridge and cross-decomposition predictors may squeeze a singleton target.
+        return np.asarray(prediction).reshape(X.shape[0], self.n_outputs_)
 
     def predict(self, X):
         return self.transform(X)
@@ -166,43 +161,60 @@ def _dense(X):
     return X.toarray() if hasattr(X, "toarray") else np.asarray(X)
 
 
-class RetrievalEstimator(BaseEstimator):
-    """fit indexes the gallery; predict returns full score matrices, not class labels."""
+class _GalleryIndex(BaseEstimator):
+    """Shared score implementation for the retrieval and transformer APIs."""
 
     def __init__(self, method: str = "cosine", random_state: int = 0):
         self.method = method
         self.random_state = random_state
 
+    def __sklearn_tags__(self):
+        tags = super().__sklearn_tags__()
+        tags.input_tags.sparse = self.method != "exact_gene"
+        return tags
+
+    @fresh_fit
     def fit(self, X, y=None):
-        self.__dict__.pop("gallery_", None)
         if self.method not in {"cosine", "random", "shuffled_query", "exact_gene"}:
             raise ValueError("Unsupported retrieval method")
         self.gallery_ = (
-            np.array(X, dtype=str, copy=True)
+            _symbols(X)
             if self.method == "exact_gene"
-            else check_array(X, accept_sparse=True).copy()
+            else numeric_features(self, X, reset=True, sparse=True).copy()
         )
-        if self.method == "exact_gene" and self.gallery_.ndim != 1:
-            del self.gallery_
-            raise ValueError("Exact-gene lookup expects one-dimensional gene symbols")
-        _remember_parameters(self)
         return self
 
-    def predict(self, X):
+    def _scores(self, X):
         check_is_fitted(self, "gallery_")
-        _check_parameters(self)
+        check_parameters(self)
         if self.method == "exact_gene":
-            query = np.asarray(X, dtype=str)
-            if query.ndim != 1:
-                raise ValueError("Exact-gene lookup expects one-dimensional gene symbols")
-            valid = ~np.isin(query, ["", "nan", "None"])
-            return ((query[:, None] == self.gallery_[None, :]) & valid[:, None]).astype(float)
-        X = check_array(X, accept_sparse=True)
-        if X.shape[1] != self.gallery_.shape[1]:
-            raise ValueError("Query feature dimension differs from fitted gallery")
+            query = _symbols(X)
+            return ((query[:, None] == self.gallery_[None, :]) & (query[:, None] != "")).astype(
+                float
+            )
+        X = numeric_features(self, X, reset=False, sparse=True)
         rng = np.random.default_rng(self.random_state)
         if self.method == "random":
             return rng.random((X.shape[0], self.gallery_.shape[0]))
         if self.method == "shuffled_query":
             X = X[rng.permutation(X.shape[0])]
         return cosine_similarity(X, self.gallery_)
+
+
+class GallerySimilarityTransformer(TransformerMixin, _GalleryIndex):
+    """Index a reference gallery and transform each query into a vector of scores.
+
+    Use the default cosine method for row-independent scikit-learn pipelines.
+    Output columns follow fitted gallery row order. Random and shuffled controls
+    depend on batch composition and order.
+    """
+
+    def transform(self, X):
+        return self._scores(X)
+
+
+class RetrievalEstimator(_GalleryIndex):
+    """The original query-by-gallery predict API, with the same scores as transform."""
+
+    def predict(self, X):
+        return self._scores(X)

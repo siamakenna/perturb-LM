@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="184" viewBox="0 0 1100 184" role="img" aria-labelledby="title desc">
+  <title id="title">Perturb-LM</title>
+  <desc id="desc">Language and Cell Painting retrieval. A schematic well plate echoes the original project icon.</desc>
+  <rect width="1100" height="184" fill="#f7f4ee" rx="16"/>
+  <g transform="translate(40 44) scale(1.5)">
+    <rect width="64" height="64" rx="12" fill="#142136"/>
+    <circle cx="21" cy="23" r="5" fill="#62c7bd"/>
+    <circle cx="42" cy="20" r="4" fill="#8d80ff"/>
+    <circle cx="38" cy="42" r="6" fill="#f7f4ee"/>
+    <path d="M19 39c9-12 19-16 30-13" fill="none" stroke="#f7f4ee" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <text x="170" y="89" font-family="Georgia, 'Times New Roman', serif" font-size="62" font-weight="bold" fill="#142136">Perturb-LM</text>
+  <text x="172" y="129" font-family="Arial, Helvetica, sans-serif" font-size="24" fill="#0f766e">Language retrieval of Cell Painting profiles</text>
+  <g stroke-width="1.5">
+    <circle cx="770" cy="41" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="804" cy="41" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="838" cy="41" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="872" cy="41" r="9" fill="#1F8A83" stroke="#0F766E"/>
+    <circle cx="906" cy="41" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="940" cy="41" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="974" cy="41" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="1008" cy="41" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="1042" cy="41" r="9" fill="#6A5AD7" stroke="#5647B5"/>
+    <circle cx="770" cy="75" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="804" cy="75" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="838" cy="75" r="9" fill="#6A5AD7" stroke="#5647B5"/>
+    <circle cx="872" cy="75" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="906" cy="75" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="940" cy="75" r="9" fill="#1F8A83" stroke="#0F766E"/>
+    <circle cx="974" cy="75" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="1008" cy="75" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="1042" cy="75" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="770" cy="109" r="9" fill="#1F8A83" stroke="#0F766E"/>
+    <circle cx="804" cy="109" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="838" cy="109" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="872" cy="109" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="906" cy="109" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="940" cy="109" r="9" fill="#6A5AD7" stroke="#5647B5"/>
+    <circle cx="974" cy="109" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="1008" cy="109" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="1042" cy="109" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="770" cy="143" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="804" cy="143" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="838" cy="143" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="872" cy="143" r="9" fill="#6A5AD7" stroke="#5647B5"/>
+    <circle cx="906" cy="143" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="940" cy="143" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="974" cy="143" r="9" fill="none" stroke="#c4cbd0"/>
+    <circle cx="1008" cy="143" r="9" fill="#1F8A83" stroke="#0F766E"/>
+    <circle cx="1042" cy="143" r="9" fill="none" stroke="#c4cbd0"/>
+  </g>
+</svg>

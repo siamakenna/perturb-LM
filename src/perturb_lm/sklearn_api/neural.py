@@ -10,6 +10,13 @@ import numpy as np
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.utils.validation import check_array, check_is_fitted
 
+from perturb_lm.sklearn_api._validation import (
+    check_pairing,
+    check_parameters,
+    fresh_fit,
+    has_variation,
+    numeric_features,
+)
 from perturb_lm.sklearn_api.datasets import present
 
 
@@ -51,15 +58,12 @@ class NeuralProjection(TransformerMixin, BaseEstimator):
         self.temperature = temperature
         self.random_state = random_state
 
+    @fresh_fit
     def fit(self, X, y, *, group_ids=None, checkpoint=None):
-        self.__dict__.pop("state_metadata_", None)
-        X, y = check_array(X), check_array(y)
-        if (
-            len(X) != len(y)
-            or len(X) < 3
-            or not np.any(np.std(X, axis=0) > 1e-12)
-            or not np.any(np.std(y, axis=0) > 1e-12)
-        ):
+        check_pairing(X, y)
+        check_pairing(X, group_ids)
+        X, y = numeric_features(self, X, reset=True), check_array(y)
+        if len(X) != len(y) or len(X) < 3 or not has_variation(X) or not has_variation(y):
             raise ValueError("Degenerate or unpaired training data for neural alignment")
         if (
             self.objective not in {"mse", "contrastive"}
@@ -86,7 +90,7 @@ class NeuralProjection(TransformerMixin, BaseEstimator):
             or (self.objective == "contrastive" and len(set(groups)) < 2)
         ):
             raise ValueError("Contrastive training requires at least two distinct relevance groups")
-        self.n_features_in_, self.n_outputs_ = X.shape[1], y.shape[1]
+        self.n_outputs_ = y.shape[1]
         settings = {k: v for k, v in self.get_params().items() if k != "epochs"}
         fingerprint = hashlib.sha256(
             X.tobytes()
@@ -125,9 +129,10 @@ class NeuralProjection(TransformerMixin, BaseEstimator):
                 raise ValueError("Invalid neural checkpoint state")
             if start > self.epochs:
                 raise ValueError("Checkpoint has more epochs than requested")
-        target, _ = unit_rows(y)
-        positives = groups[:, None] == groups[None, :]
-        distribution = positives / positives.sum(axis=1, keepdims=True)
+        if self.objective == "contrastive":
+            target, _ = unit_rows(y)
+            positives = groups[:, None] == groups[None, :]
+            distribution = positives / positives.sum(axis=1, keepdims=True)
         for epoch in range(start, self.epochs):
             w1, b1, w2, b2 = self.weights_
             hidden_raw = X @ w1 + b1
@@ -135,19 +140,19 @@ class NeuralProjection(TransformerMixin, BaseEstimator):
             prediction = hidden @ w2 + b2
             if self.objective == "mse":
                 gradient = 2 * (prediction - y) / prediction.size
-                loss = np.mean((prediction - y) ** 2)
             else:
                 normalized, norms = unit_rows(prediction)
                 logits = normalized @ target.T / self.temperature
                 logits -= logits.max(axis=1, keepdims=True)
                 probability = np.exp(logits)
                 probability /= probability.sum(axis=1, keepdims=True)
-                loss = -np.sum(distribution * np.log(np.maximum(probability, 1e-12))) / len(X)
                 grad_normal = (probability - distribution) @ target / (len(X) * self.temperature)
-                gradient = (
-                    grad_normal
-                    - normalized * np.sum(grad_normal * normalized, axis=1, keepdims=True)
-                ) / np.maximum(norms, 1e-12)
+                # Below the floor the denominator is constant, so only the
+                # numerator contributes to the derivative.
+                radial = normalized * np.sum(grad_normal * normalized, axis=1, keepdims=True)
+                gradient = (grad_normal - np.where(norms > 1e-12, radial, 0.0)) / np.maximum(
+                    norms, 1e-12
+                )
             grad_hidden = (gradient @ w2.T) * (hidden_raw > 0)
             gradients = [
                 X.T @ grad_hidden,
@@ -173,6 +178,18 @@ class NeuralProjection(TransformerMixin, BaseEstimator):
                     state_sha256=checkpoint_digest(self.weights_, epoch + 1),
                 )
                 temporary.replace(path)
+        # Report the objective at the returned weights, including a no-op resume.
+        w1, b1, w2, b2 = self.weights_
+        prediction = np.maximum(X @ w1 + b1, 0) @ w2 + b2
+        if self.objective == "mse":
+            loss = np.mean((prediction - y) ** 2)
+        else:
+            logits = unit_rows(prediction)[0] @ target.T / self.temperature
+            logits -= logits.max(axis=1, keepdims=True)
+            log_prob = logits - np.log(np.exp(logits).sum(axis=1, keepdims=True))
+            loss = -np.sum(distribution * log_prob) / len(X)
+        if not np.isfinite(loss):
+            raise ValueError("Nonfinite final training objective")
         self.state_metadata_ = {
             "objective": self.objective,
             "seed": self.random_state,
@@ -181,15 +198,14 @@ class NeuralProjection(TransformerMixin, BaseEstimator):
             "output_dimension": self.n_outputs_,
             "training_fingerprint": fingerprint,
             "fit_scope": "train",
-            "final_loss": float(loss) if start < self.epochs else None,
+            "final_loss": float(loss),
         }
         return self
 
     def transform(self, X):
         check_is_fitted(self, "state_metadata_")
-        X = check_array(X)
-        if X.shape[1] != self.n_features_in_:
-            raise ValueError("Neural projection input dimension mismatch")
+        check_parameters(self)
+        X = numeric_features(self, X, reset=False)
         w1, b1, w2, b2 = self.weights_
         return np.maximum(X @ w1 + b1, 0) @ w2 + b2
 

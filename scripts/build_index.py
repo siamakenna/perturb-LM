@@ -16,10 +16,10 @@ from perturb_lm.retrieval.embeddings import load_site_embeddings
 from perturb_lm.retrieval.index import save_sklearn_index
 
 
-def load_table(path: Path) -> pd.DataFrame:
+def load_table(path: Path, id_column: str = "site_id") -> pd.DataFrame:
     if path.suffix == ".parquet":
         return pd.read_parquet(path)
-    return pd.read_csv(path)
+    return pd.read_csv(path, dtype={id_column: str}, keep_default_na=False)
 
 
 def main() -> None:
@@ -31,7 +31,7 @@ def main() -> None:
     parser.add_argument("--id-column", default="site_id")
     args = parser.parse_args()
 
-    manifest = load_table(args.manifest)
+    manifest = load_table(args.manifest, args.id_column)
     result = load_site_embeddings(args.embeddings, manifest, id_column=args.id_column)
     saved = save_sklearn_index(result, args.out, dataset=args.dataset, id_column=args.id_column)
     print(f"Loaded {result.n_embeddings} embeddings with dimension {result.dimension}")

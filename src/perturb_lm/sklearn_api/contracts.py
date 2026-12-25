@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass
 import pandas as pd
 
 from perturb_lm.sklearn_api.datasets import present
-from perturb_lm.sklearn_api.splits import SplitSpec
+from perturb_lm.sklearn_api.splits import SplitSpec, identity_value
 
 
 @dataclass(frozen=True)
@@ -113,7 +113,7 @@ class RelevanceContract:
             [
                 self.identity_namespace,
                 *([] if self.cross_dataset else [str(row.get("dataset", ""))]),
-                *[unicodedata.normalize("NFKC", str(value)).strip() for value in values],
+                *[identity_value(value) for value in values],
             ],
             ensure_ascii=False,
             separators=(",", ":"),
