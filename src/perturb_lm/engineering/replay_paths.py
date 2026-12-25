@@ -11,10 +11,16 @@ _COMPONENT = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_ .-]{0,199}")
 
 
 def private_root() -> Path:
-    """The local operator controls the environment, independently of command arguments."""
-    root = Path(os.environ.get("PERTURBLM_PRIVATE_ROOT", Path.home() / "perturblm-private"))
-    if not root.is_absolute() or root.is_symlink():
-        raise ValueError("Set a private absolute root without an alias")
+    """Choose one of two trusted locations, never a path supplied by the environment."""
+    mode = os.environ.get("PERTURBLM_WORKSPACE", "home")
+    if mode == "home":
+        root = Path.home() / "perturblm-private"
+    elif mode == "cwd":
+        root = Path.cwd()
+    else:
+        raise ValueError("PERTURBLM_WORKSPACE must be home or cwd")
+    if root.is_symlink():
+        raise ValueError("A private root cannot be a link")
     root = root.resolve(strict=True)
     info = root.stat()
     if (
@@ -23,6 +29,7 @@ def private_root() -> Path:
         or info.st_mode & 0o077
         or root == Path.home().resolve()
         or root == Path(root.anchor)
+        or root.is_relative_to(Path(__file__).resolve().parents[3])
     ):
         raise ValueError("Use a dedicated owner-only directory with mode 0700")
     return root
@@ -39,9 +46,10 @@ def private_path(value: str) -> Path:
         raise ValueError("Invalid private path depth")
     path = base
     for part in parts:
-        if not _COMPONENT.fullmatch(part) or part.endswith((" ", ".")):
+        valid = _COMPONENT.fullmatch(part)
+        if valid is None or part.endswith((" ", ".")):
             raise ValueError("Invalid private path component")
-        path = path / part
+        path = path / valid.group(0)
         if path.is_symlink():
             raise ValueError("Links are not allowed in private paths")
     if path.resolve() != path or not path.is_relative_to(base):

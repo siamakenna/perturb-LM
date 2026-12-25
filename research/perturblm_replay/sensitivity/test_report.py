@@ -17,7 +17,8 @@ spec.loader.exec_module(report)
 @pytest.fixture
 def tables(tmp_path, monkeypatch):
     tmp_path.chmod(0o700)
-    monkeypatch.setenv("PERTURBLM_PRIVATE_ROOT", str(tmp_path.resolve()))
+    monkeypatch.chdir(tmp_path.resolve())
+    monkeypatch.setenv("PERTURBLM_WORKSPACE", "cwd")
     root = tmp_path / "inputs"
     root.mkdir()
     marker = {

@@ -10,7 +10,8 @@ from perturb_lm.engineering.replay_paths import private_path
 def workspace(tmp_path, monkeypatch):
     root = tmp_path.resolve() / "private work"
     root.mkdir(mode=0o700)
-    monkeypatch.setenv("PERTURBLM_PRIVATE_ROOT", str(root))
+    monkeypatch.chdir(root)
+    monkeypatch.setenv("PERTURBLM_WORKSPACE", "cwd")
     return root
 
 
@@ -47,3 +48,23 @@ def test_owner_only_root_required(workspace, monkeypatch):
     monkeypatch.setattr(os, "getuid", lambda: workspace.stat().st_uid + 1)
     with pytest.raises(ValueError):
         private_path(str(workspace / "output"))
+
+
+def test_never_accept_an_environment_path(workspace, monkeypatch):
+    monkeypatch.setenv("PERTURBLM_WORKSPACE", str(workspace))
+    with pytest.raises(ValueError, match="home or cwd"):
+        private_path(str(workspace / "data"))
+
+
+def test_default_home_root(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path.resolve()))
+    monkeypatch.delenv("PERTURBLM_WORKSPACE", raising=False)
+    base = tmp_path.resolve() / "perturblm-private"
+    base.mkdir(mode=0o700)
+    assert private_path(str(base / "data")) == base / "data"
+    base.rmdir()
+    base.symlink_to(tmp_path, target_is_directory=True)
+    with pytest.raises(ValueError, match="link"):
+        private_path(str(base / "data"))

@@ -23,7 +23,7 @@ set -eu
 umask 077
 : "${DATA:?Set DATA to the absolute input directory}"
 R=research/perturblm_replay/rx
-RUN=$(mktemp -d "$PERTURBLM_PRIVATE_ROOT/run.XXXXXXXX")
+RUN=$(mktemp -d "$BASE/run.XXXXXXXX")
 printf '%s\n' "$RUN"
 python -B "$R/pilot.py" --data-root "$DATA" --out "$RUN/language"
 python -B "$R/precision.py" --data-root "$DATA" --out "$RUN/t1" --dtype float32 --threads 1
