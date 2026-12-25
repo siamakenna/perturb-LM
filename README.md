@@ -4,7 +4,7 @@
 
 Perturb-LM is a research benchmark for studying that question. It tests what a model can infer from a description, how much it can recover from shared identifiers, and whether a valid match is even present in the gallery.
 
-[Benchmark results](docs/benchmark/README.md) · [Replay status](docs/benchmark/replay-status.md) · [Run a replay](research/perturblm_replay/README.md) · [Documentation](docs/README.md) · [Synthetic demo](apps/web/)
+[Benchmark results](docs/benchmark/README.md) · [Replay status](docs/benchmark/replay-status.md) · [Publication audit](docs/benchmark/publication-audit.md) · [Run a replay](research/perturblm_replay/README.md) · [Documentation](docs/README.md) · [Synthetic demo](apps/web/)
 
 ## Start here
 

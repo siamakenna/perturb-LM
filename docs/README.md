@@ -7,6 +7,7 @@
 | Goal | Guide |
 | --- | --- |
 | Read the frozen results | [Comparator table and figure](benchmark/README.md) and [replay status](benchmark/replay-status.md) |
+| Review open scientific and numerical risks | [Publication audit and regression tests](benchmark/publication-audit.md) |
 | Understand what the benchmark measures | [Evaluation protocol](EVALUATION_PROTOCOL.md) and [claims ladder](CLAIMS_LADDER.md) |
 | Try the package with synthetic data | [Python API](PACKAGE_API.md) and [image retrieval example](PIXEL_PACKAGE_EXAMPLE.md) |
 | Check a local installation | [Local verification checklist](KNOWN_GOOD_LOCAL_RUN.md) and [CI smoke tests](CI_AND_REMOTE_SMOKE.md) |
