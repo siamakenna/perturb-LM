@@ -35,8 +35,17 @@ def aggregate_results(
     ]
     if not np.isfinite(per_query.loc[per_query.evaluable, metrics].to_numpy(dtype=float)).all():
         raise ValueError("Evaluable query metrics must be finite")
+    for key in metrics:
+        if key == "average_precision" or key.startswith(("hit_at_", "recall_at_")):
+            if not per_query.loc[per_query.evaluable, key].between(0, 1).all():
+                raise ValueError("Evaluable retrieval metrics must be between zero and one")
     if not {"query_id", "reason"} <= set(exclusions):
         raise ValueError("Exclusions require query_id and machine-readable reason")
+    if (
+        not exclusions.query_id.isin(per_query.query_id).all()
+        or not exclusions.reason.map(present).all()
+    ):
+        raise ValueError("Exclusions require known query IDs and nonempty reasons")
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     working = output.with_name(output.name + ".working")
@@ -75,20 +84,34 @@ def aggregate_results(
                     lambda x: isinstance(x, (bool, np.bool_))
                 ).all():
                     raise ValueError("Baseline evaluable must contain booleans")
+                if (paired.evaluable_baseline & ~np.isfinite(paired[f"{metric}_baseline"])).any():
+                    raise ValueError("Evaluable baseline metrics must be finite")
                 eligible &= paired.evaluable_baseline
+            values = paired[f"{metric}_baseline"]
+            if "evaluable_baseline" in paired:
+                values = values[paired.evaluable_baseline]
+            else:
+                values = values.dropna()
+            if not np.isfinite(values).all():
+                raise ValueError("Baseline metrics must be finite")
+            if metric == "average_precision" or metric.startswith(("hit_at_", "recall_at_")):
+                if not values.between(0, 1).all():
+                    raise ValueError("Baseline retrieval metrics must be between zero and one")
             summary["n_evaluable_pairs"] = int(eligible.sum())
             summary["n_excluded_pairs"] = int((~eligible).sum())
-            summary["paired_difference"] = (
-                float(
-                    (
-                        paired.loc[eligible, metric] - paired.loc[eligible, f"{metric}_baseline"]
-                    ).mean()
-                )
-                if eligible.any()
-                else None
+            summary["paired_difference"] = None
+            summary["paired_estimand"] = (
+                bootstrap.estimand if bootstrap is not None else "query_weighted"
             )
             if bootstrap is not None and eligible.any():
-                summary["paired_bootstrap"] = bootstrap.evaluate(per_query, baseline, metric=metric)
+                interval = bootstrap.evaluate(per_query, baseline, metric=metric)
+                if interval["n_evaluable_queries"] != summary["n_evaluable_pairs"]:
+                    raise ValueError("Bootstrap and point estimate use different populations")
+                summary["paired_bootstrap"] = interval
+                summary["paired_difference"] = interval["estimate"]
+            elif eligible.any():
+                delta = paired.loc[eligible, metric] - paired.loc[eligible, f"{metric}_baseline"]
+                summary["paired_difference"] = float(delta.mean())
         (working / "summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n")
         rows = [{"metric": key, "value": value} for key, value in summary["metrics"].items()]
         pd.DataFrame(rows).to_csv(working / "aggregate.csv", index=False)

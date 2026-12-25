@@ -257,7 +257,8 @@ class PixelMorphologyTransformer(TransformerMixin, BaseEstimator):
 
     def fit(self, X, y=None):
         """Learn only feature-scaling statistics from training images."""
-        self.__dict__.pop("feature_names_out_", None)
+        for key in ("feature_names_out_", "n_channels_in_", "scaler_", "fitted_params_"):
+            self.__dict__.pop(key, None)
         images = self._images(X)
         features = np.stack([self._features(image) for image in images])
         scaler = StandardScaler().fit(features) if self.scale_features else None

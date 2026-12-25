@@ -1,4 +1,4 @@
-# Lower supported sklearn boundary; keep its compiled NumPy ABI compatible.
+# Pinned NumPy 2.x compatibility set. See package-sklearn-lower-bound.txt for 1.4.x.
 numpy==2.2.6
 pandas==2.3.3
 scipy==1.15.3

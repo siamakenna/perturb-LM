@@ -6,6 +6,7 @@ import pandas as pd
 from sklearn.base import BaseEstimator, clone
 from sklearn.utils.validation import check_is_fitted
 
+from perturb_lm.sklearn_api._validation import check_parameters, fresh_fit
 from perturb_lm.sklearn_api.estimators import (
     AlignmentEstimator,
     MorphologyEmbedder,
@@ -46,11 +47,13 @@ class BenchmarkPipeline(BaseEstimator):
         self.split = split
         self.synthetic = synthetic
 
+    @fresh_fit
     def fit(self, X: pd.DataFrame, y, *, gallery: pd.DataFrame, gallery_y):
-        # A failed refit must not leave a usable gallery from an earlier fit.
-        self.__dict__.pop("gallery_", None)
         self.split_ = self.split if self.split is not None else SplitSpec()
-        if not X.split.eq("train").all() or not gallery.split.eq("test").all():
+        if (
+            not X.split.eq("train").fillna(False).all()
+            or not gallery.split.eq("test").fillna(False).all()
+        ):
             raise ValueError("Pipeline requires explicit train and test membership")
         if len(X) != len(y) or len(gallery) != len(gallery_y):
             raise ValueError("Metadata and morphology must have identical paired row counts")
@@ -122,8 +125,9 @@ class BenchmarkPipeline(BaseEstimator):
 
     def _queries(self, X):
         check_is_fitted(self, "gallery_")
+        check_parameters(self)
         self.relevance_.validate_split(self.train_metadata_, X, self.split_)
-        if not X.split.eq("test").all():
+        if not X.split.eq("test").fillna(False).all():
             raise ValueError("Prediction queries must belong to the test partition")
         return self.query_policy_.transform(X)
 

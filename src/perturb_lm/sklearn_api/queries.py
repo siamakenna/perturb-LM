@@ -12,6 +12,7 @@ import pandas as pd
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.utils.validation import check_is_fitted
 
+from perturb_lm.sklearn_api._validation import check_parameters, fresh_fit
 from perturb_lm.sklearn_api.datasets import present
 
 
@@ -108,6 +109,7 @@ class QueryPolicyTransformer(TransformerMixin, BaseEstimator):
     def __init__(self, policy: str = "M0_IDENTITY_FREE_V2"):
         self.policy = policy
 
+    @fresh_fit
     def fit(self, X: pd.DataFrame, y=None):
         if self.policy not in POLICIES:
             raise ValueError(f"Unknown query policy: {self.policy}")
@@ -116,6 +118,7 @@ class QueryPolicyTransformer(TransformerMixin, BaseEstimator):
 
     def transform(self, X: pd.DataFrame) -> pd.DataFrame:
         check_is_fitted(self, "identifier_universe_")
+        check_parameters(self)
         policy = POLICIES[self.policy]
         universe = pd.concat([self.identifier_universe_, X], ignore_index=True)
         rows = []
