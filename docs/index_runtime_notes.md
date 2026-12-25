@@ -28,6 +28,12 @@ outputs/jump_pilot_index/profile_metadata.csv
 outputs/jump_pilot_index/sklearn_nearest_neighbors.json
 ```
 
+Run the index and embedding commands from a working directory containing the
+inputs and outputs, or keep them below `~/perturblm-private`. An owned,
+non-shared temporary subdirectory is also supported. Use plain local paths
+without parent traversal or links. Keep the directory stable while the command
+runs. The separate replay tools enforce their own private workspace policy.
+
 The JSON specification binds the dataset, identifier column, embedding matrix
 and row mapping using SHA-256. Loaders rebuild the brute-force cosine index
 from validated numeric arrays. They ignore legacy pickle sidecars. Older

@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 from sklearn.neighbors import NearestNeighbors
 
+from perturb_lm.retrieval._paths import artifact_file, artifact_path
 from perturb_lm.retrieval.embeddings import EmbeddingLoadResult
 
 
@@ -117,13 +118,13 @@ def save_sklearn_index(
         str(value) for value in result.ids
     ]:
         raise ValueError("Index IDs and manifest rows differ")
-    out_dir = Path(out_dir)
+    out_dir = artifact_path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    embeddings_path = out_dir / "embeddings.npy"
-    id_mapping_path = out_dir / "id_mapping.csv"
-    metadata_path = out_dir / "index_metadata.json"
-    index_path = out_dir / SPEC
+    embeddings_path = artifact_file(out_dir, "embeddings.npy")
+    id_mapping_path = artifact_file(out_dir, "id_mapping.csv")
+    metadata_path = artifact_file(out_dir, "index_metadata.json")
+    index_path = artifact_file(out_dir, SPEC)
 
     np.save(embeddings_path, result.embeddings)
     pd.DataFrame({id_column: result.ids, "row_index": range(len(result.ids))}).to_csv(
@@ -151,11 +152,14 @@ def save_sklearn_index(
 
 
 def load_index_matrix(index_dir: Path) -> tuple[np.ndarray, pd.DataFrame, dict[str, object]]:
-    index_dir = Path(index_dir)
-    metadata = json.loads((index_dir / "index_metadata.json").read_text())
+    index_dir = artifact_path(index_dir)
+    metadata = json.loads(artifact_file(index_dir, "index_metadata.json").read_text())
     column = metadata.get("id_column", metadata.get("profile_id_column", "site_id"))
-    matrix_path, mapping_path = index_dir / "embeddings.npy", index_dir / "id_mapping.csv"
-    spec_path = index_dir / SPEC
+    matrix_path, mapping_path = (
+        artifact_file(index_dir, "embeddings.npy"),
+        artifact_file(index_dir, "id_mapping.csv"),
+    )
+    spec_path = artifact_file(index_dir, SPEC)
     if "index_format" in metadata or spec_path.exists():
         if metadata.get("index_format") != INDEX_FORMAT or not spec_path.is_file():
             raise ValueError("Missing or unsupported index specification")

@@ -66,3 +66,29 @@ def test_shuffling_moves_the_label_and_its_id_as_a_pair():
         mapping = dict(zip(observed.perturbation_key, observed.perturbation_id, strict=True))
         assert mapping == {"a": "1", "b": "2", "c": "3"}
         assert observed.groupby("site_id").perturbation_id.nunique().eq(1).all()
+
+
+def test_index_rejects_traversal_and_linked_components(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(ValueError, match="traversal"):
+        save_sklearn_index(gallery(), tmp_path / "unsafe" / ".." / "escape", dataset="test")
+    outside = tmp_path / "private"
+    outside.write_text("preserved")
+    directory = tmp_path / "index"
+    directory.mkdir()
+    (directory / "id_mapping.csv").symlink_to(outside)
+    with pytest.raises(ValueError, match="link"):
+        save_sklearn_index(gallery(), directory, dataset="test")
+    assert outside.read_text() == "preserved"
+    assert not (directory / "embeddings.npy").exists()
+
+
+def test_embedding_path_does_not_follow_directory_link(tmp_path, monkeypatch):
+    from perturb_lm.retrieval.embeddings import load_site_embeddings
+
+    monkeypatch.chdir(tmp_path)
+    real = tmp_path / "real"
+    real.mkdir()
+    (tmp_path / "alias").symlink_to(real, target_is_directory=True)
+    with pytest.raises(ValueError, match="Links"):
+        load_site_embeddings(tmp_path / "alias" / "site.csv", gallery().manifest)

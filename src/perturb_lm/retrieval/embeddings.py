@@ -9,6 +9,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from perturb_lm.retrieval._paths import artifact_path
+
 
 @dataclass(frozen=True)
 class EmbeddingLoadResult:
@@ -42,7 +44,7 @@ def load_site_embeddings(
     id_column: str = "site_id",
     normalize: bool = True,
 ) -> EmbeddingLoadResult:
-    ids, embeddings = _read_embeddings(Path(path), id_column=id_column)
+    ids, embeddings = _read_embeddings(artifact_path(path), id_column=id_column)
     if ids is None:
         ids = [str(i) for i in range(len(embeddings))]
         if list(site_manifest.columns).count(id_column) != 1 or set(
