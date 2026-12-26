@@ -1,8 +1,15 @@
-# ![Perturb-LM](docs/benchmark/perturb-lm.svg)
+# Perturb-LM
 
-**Can language retrieve a matching Cell Painting profile when the query and candidate come from different plates and wells?**
+![Find similar microscopy images from pixels alone. Schematic of a query and two ranked fields.](docs/benchmark/pixel-search.svg)
 
-Perturb-LM is a research benchmark for studying that question. It tests what a model can infer from a description, how much it can recover from shared identifiers, and whether a valid match is even present in the gallery.
+**Start with a microscope image. Find other fields with similar shapes, even when the samples have no treatment labels.**
+
+[**Try image search →**](https://siamakenna.github.io/perturb-LM/pilot.html) · [Run locally](tools/pixel_pilot/README.md) · [Partner on a pilot](tools/pixel_pilot/README.md#partner-study) · [Explore the language benchmark](docs/benchmark/README.md)
+
+| Starting point | What you can do today |
+| --- | --- |
+| **An image** | Inspect masks and rank fields by appearance. The scorer uses pixels alone. The prototype still needs blinded testing across experiments. |
+| **A description** | Test how well text retrieves measured profiles. The historical benchmark includes a gene-aware comparison and is separate from image search. |
 
 [NumPy and scikit-learn lab](tools/plate_lab/README.md) · [Interactive plate explorer](https://siamakenna.github.io/perturb-LM/) · [Review queue](docs/REVIEW_QUEUE.md) · [Benchmark results](docs/benchmark/README.md) · [Replay status](docs/benchmark/replay-status.md) · [Publication audit](docs/benchmark/publication-audit.md) · [Run a replay](research/perturblm_replay/README.md) · [Documentation](docs/README.md) · [Synthetic demo](apps/web/)
 
@@ -16,6 +23,8 @@ Perturb-LM is a research benchmark for studying that question. It tests what a m
 | Review the design | [Evaluation protocol](docs/EVALUATION_PROTOCOL.md) and [information available to each model](docs/EXPERIMENTAL_BACKGROUND_AND_METADATA.md) |
 
 ## Evidence at a glance
+
+**Can language retrieve a matching Cell Painting profile when the query and candidate come from different plates and wells?**
 
 The frozen CPJUMP1 comparison holds out plates and excludes candidates sharing either the query plate or well address. **180 of 1,079 queries** retained a positive under these rules. Gene-aware TF-IDF achieved **0.157407 mean average precision** on that subset. It compares metadata with metadata, and its input retains the gene field. That distinction matters when interpreting a comparison with methods that score measured profiles.
 
