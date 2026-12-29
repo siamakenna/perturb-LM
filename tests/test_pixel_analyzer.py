@@ -166,3 +166,11 @@ def test_failed_image_refit_drops_fitted_state(images):
         model.fit([])
     with pytest.raises(NotFittedError):
         check_is_fitted(model)
+
+
+def test_fallback_seeds_disconnected_objects(monkeypatch):
+    import perturb_lm.images.pixel_analyzer as pa
+    monkeypatch.setattr(pa, 'peak_local_max', lambda *a, **kw: np.empty((0, 2), dtype=int))
+    mask = PixelMorphologyTransformer().segment(image(5))
+    assert mask.max() == 4
+    assert len(set(mask[[16,16,46,46],[16,46,16,46]])) == 4

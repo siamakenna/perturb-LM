@@ -156,7 +156,12 @@ def download(a: Asset, dest: Path) -> None:
 
 
 def stage(
-    root: Path, parts: set[str], fetch: bool = False, rx_authorized: bool = False
+    root: Path,
+    parts: set[str],
+    fetch: bool = False,
+    rx_authorized: bool = False,
+    *,
+    use_curl: bool = False,
 ) -> list[Asset]:
     root = root.resolve()
     if root.is_relative_to(HERE.parents[1]):
@@ -172,7 +177,10 @@ def stage(
         if dest.resolve() != dest or not dest.is_relative_to(root):
             raise ValueError(f"Unexpected path or link: {a.path}")
         if fetch and not dest.exists():
-            download(a, dest)
+            if use_curl:
+                download_rx(a, dest)
+            else:
+                download(a, dest)
         verify(dest, a)
         print(f"Verified {a.path} ({a.size} bytes)", flush=True)
     return items
@@ -192,13 +200,18 @@ def main():
         action="store_true",
         help="Confirm authorization to acquire the licensed data here.",
     )
+    parser.add_argument(
+        "--curl", action="store_true", help="Use system curl for all HTTPS downloads."
+    )
     args = parser.parse_args()
     try:
         local_data_root = private_path(args.data_root)
     except (ValueError, OSError) as error:
         parser.error(str(error))
     os.umask(0o077)
-    items = stage(local_data_root, set(args.parts), args.fetch, args.rx_authorized)
+    items = stage(
+        local_data_root, set(args.parts), args.fetch, args.rx_authorized, use_curl=args.curl
+    )
     print(f"{len(items)} verified files, {sum(a.size for a in items)} bytes")
 
 

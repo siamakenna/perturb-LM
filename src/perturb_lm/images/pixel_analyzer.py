@@ -146,12 +146,15 @@ class PixelMorphologyTransformer(TransformerMixin, BaseEstimator):
         # Ensure every connected component has at least one marker.
         components, count = ndi.label(mask)
         next_id = int(markers.max())
-        for component in range(1, count + 1):
-            part = components == component
-            if not markers[part].any():
-                pos = np.unravel_index(np.argmax(np.where(part, distance, -1)), mask.shape)
-                next_id += 1
-                markers[pos] = next_id
+        # Scan once, then search only unseeded components inside their bounding boxes.
+        seeded = np.bincount(components[markers > 0], minlength=count + 1)
+        for component, box in enumerate(ndi.find_objects(components), start=1):
+            if seeded[component]:
+                continue
+            part = components[box] == component
+            pos = np.unravel_index(np.argmax(np.where(part, distance[box], -1)), part.shape)
+            next_id += 1
+            markers[box][pos] = next_id
         labels = watershed(-distance, markers, mask=mask)
         sizes = np.bincount(labels.ravel())
         ids = np.flatnonzero(sizes >= self.min_object_area)

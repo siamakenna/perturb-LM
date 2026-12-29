@@ -87,3 +87,18 @@ def test_rx_transport_enforces_https_and_integrity(tmp_path, monkeypatch):
     assert dest.read_bytes() == payload
     with pytest.raises(FileExistsError):
         inputs.download(a, dest)
+
+
+def test_curl_for_public_snapshots(tmp_path, monkeypatch):
+    a = item()
+    monkeypatch.setattr(inputs, "assets", lambda parts: [a])
+    monkeypatch.setattr(inputs, "download", lambda *_: pytest.fail("wrong transport"))
+
+    def fetch(record, dest):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"synthetic")
+
+    monkeypatch.setattr(inputs, "download_rx", fetch)
+    assert inputs.stage(tmp_path, {"cp"}, fetch=True, use_curl=True) == [a]
+    with pytest.raises(ValueError, match="rx-authorized"):
+        inputs.stage(tmp_path, {"rx"}, fetch=True, use_curl=True)
