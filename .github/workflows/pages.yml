@@ -1,6 +1,15 @@
 name: Deploy GitHub Pages
 
 on:
+  pull_request:
+    branches: ["main"]
+    paths:
+      - "site/**"
+      - "tools/plate_lab/**"
+      - "apps/web/scripts/check-pages.mjs"
+      - "apps/web/package.json"
+      - "apps/web/pnpm-lock.yaml"
+      - ".github/workflows/pages.yml"
   push:
     branches: ["main"]
     paths:
@@ -13,15 +22,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: pages
+  group: ${{ github.event_name == 'pull_request' && format('pages-pr-{0}', github.event.pull_request.number) || 'pages' }}
   cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-python@v7
         with:
@@ -33,12 +45,31 @@ jobs:
           cd "$RUNNER_TEMP"
           python "$GITHUB_WORKSPACE/tools/plate_lab/lab.py" --build
 
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.7.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: apps/web/pnpm-lock.yaml
+      - name: Install browser test dependencies
+        working-directory: apps/web
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm exec playwright install --with-deps chromium
+      - name: Test generated Pages site
+        working-directory: apps/web
+        run: node scripts/check-pages.mjs "$RUNNER_TEMP/plate-pages/index.html"
+
       - name: Upload static site
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v5
         with:
           path: ${{ runner.temp }}/plate-pages
 
   deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
     permissions:
       contents: read
