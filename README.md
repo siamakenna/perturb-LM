@@ -6,6 +6,10 @@ Perturb-LM is a research benchmark for studying that question. It tests what a m
 
 [NumPy and scikit-learn lab](tools/plate_lab/README.md) · [Interactive plate explorer](https://siamakenna.github.io/perturb-LM/) · [Review queue](docs/REVIEW_QUEUE.md) · [Benchmark results](docs/benchmark/README.md) · [Replay status](docs/benchmark/replay-status.md) · [Publication audit](docs/benchmark/publication-audit.md) · [Run a replay](research/perturblm_replay/README.md) · [Documentation](docs/README.md) · [Synthetic demo](apps/web/)
 
+## Reproduce the benchmark
+
+Run `bash research/replay_public.sh support` with Bash, curl and Python 3.12. The [reviewer guide](research/pixel_validation/README.md) separates public CPJUMP1, microscopy and restricted profile analyses. The default replay requires no GPU or account.
+
 ## Start here
 
 | I want to… | Start with |
