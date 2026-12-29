@@ -32,19 +32,38 @@ def identity_value(value):
     return unicodedata.normalize("NFKC", str(value)).strip()
 
 
+_BIOLOGICAL_FIELDS = {
+    "treatment",
+    "gene",
+    "compound",
+    "species",
+    "perturbation_type",
+    "dose",
+    "timepoint",
+}
+
+
+def identity_present(value):
+    """Reject existing missing-value tokens after identity normalization."""
+    return present(value) and present(identity_value(value))
+
+
+def _field_present(field, value):
+    return identity_present(value) if field in _BIOLOGICAL_FIELDS else present(value)
+
+
+def _complete_fields(frame, fields):
+    return all(
+        field in frame
+        and frame[field].map(lambda x, field=field: _field_present(field, x)).all()
+        for field in fields
+    )
+
+
 def _group_keys(frame, fields):
-    biological = {
-        "treatment",
-        "gene",
-        "compound",
-        "species",
-        "perturbation_type",
-        "dose",
-        "timepoint",
-    }
     return {
         tuple(
-            identity_value(x) if key in biological else x
+            identity_value(x) if key in _BIOLOGICAL_FIELDS else x
             for key, x in zip(fields, row, strict=True)
         )
         for row in frame.loc[:, list(fields)].itertuples(index=False, name=None)
@@ -74,7 +93,7 @@ class SplitSpec:
         for frame in (train, test):
             if frame.empty:
                 raise ValueError("Split requires nonempty train and test partitions")
-            if any(f not in frame or not frame[f].map(present).all() for f in fields):
+            if not _complete_fields(frame, fields):
                 raise ValueError(f"Split requires nonmissing fields: {fields}")
         train_keys = _group_keys(train, fields)
         test_keys = _group_keys(test, fields)
@@ -82,9 +101,7 @@ class SplitSpec:
             raise ValueError(f"Train/test leakage in {self.kind}")
         if self.group_fields:
             for frame in (train, test):
-                if any(
-                    f not in frame or not frame[f].map(present).all() for f in self.group_fields
-                ):
+                if not _complete_fields(frame, self.group_fields):
                     raise ValueError("Split group fields must be nonmissing")
             groups = [_group_keys(frame, self.group_fields) for frame in (train, test)]
             if groups[0] & groups[1]:
@@ -127,11 +144,16 @@ def candidate_exclusions(
             and query["record_id"] == candidate["record_id"]
         ):
             row_reasons.append("same_record")
-        if required_field is not None and not present(candidate.get(required_field)):
+        if required_field is not None and not _field_present(
+            required_field, candidate.get(required_field)
+        ):
             row_reasons.append(f"missing_candidate_{required_field}")
         for rule in spec.exclude:
             fields = FILTER_FIELDS[rule]
-            if any(not present(query.get(f)) or not present(candidate.get(f)) for f in fields):
+            if any(
+                not _field_present(f, query.get(f)) or not _field_present(f, candidate.get(f))
+                for f in fields
+            ):
                 row_reasons.append(f"missing_metadata:{rule}")
             elif rule == "same_treatment":
                 if identity_value(query["treatment"]) == identity_value(candidate["treatment"]):

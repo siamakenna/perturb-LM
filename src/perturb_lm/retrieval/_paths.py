@@ -11,6 +11,18 @@ from pathlib import Path
 _COMPONENT = re.compile(r"[\w .@()+,=-]{1,255}")
 
 
+def _is_link(path: Path) -> bool:
+    """Reject symlinks and Windows reparse points, including junctions."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0)
+        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    )
+
+
 def artifact_path(value: str | Path) -> Path:
     """Accept local project files, the private workspace and owned temporary subtrees.
 
@@ -30,7 +42,7 @@ def artifact_path(value: str | Path) -> Path:
     if candidate.is_relative_to(temporary_alias):
         candidate = temporary / candidate.relative_to(temporary_alias)
     for base in (work, private, temporary):
-        if base == Path(base.anchor) or base.is_symlink() or not candidate.is_relative_to(base):
+        if base == Path(base.anchor) or _is_link(base) or not candidate.is_relative_to(base):
             continue
         parts = candidate.relative_to(base).parts
         if not parts or (base == temporary and len(parts) < 2):
@@ -41,9 +53,14 @@ def artifact_path(value: str | Path) -> Path:
             if not match or part.endswith((" ", ".")) or part.casefold() == ".git":
                 raise ValueError("Invalid artifact path component")
             path = path / match.group(0)
-            if path.is_symlink():
+            if _is_link(path):
                 raise ValueError("Links are not allowed in artifact paths")
             if base == temporary and i == 0:
+                if os.name == "nt":
+                    raise ValueError(
+                        "Windows temporary ownership cannot be verified by POSIX mode bits; "
+                        "use a path under the working directory or the private workspace"
+                    )
                 info = path.stat()
                 if (
                     not stat.S_ISDIR(info.st_mode)
@@ -60,7 +77,7 @@ def artifact_path(value: str | Path) -> Path:
 def artifact_file(directory: Path, name: str) -> Path:
     """Reject linked or special files before writing or reading an index component."""
     path = directory / name
-    if path.is_symlink():
+    if _is_link(path):
         raise ValueError("An index component may not be a link")
     if path.exists():
         info = path.stat()

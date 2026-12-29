@@ -1,6 +1,7 @@
 """Portable cosine index and paired-label checks using three invented sites."""
 
 import json
+import sys
 
 import numpy as np
 import pandas as pd
@@ -68,15 +69,28 @@ def test_shuffling_moves_the_label_and_its_id_as_a_pair():
         assert observed.groupby("site_id").perturbation_id.nunique().eq(1).all()
 
 
-def test_index_rejects_traversal_and_linked_components(tmp_path, monkeypatch):
+def symlink_or_skip(path, target, *, directory=False):
+    try:
+        path.symlink_to(target, target_is_directory=directory)
+    except OSError as exc:
+        if sys.platform == "win32" and getattr(exc, "winerror", None) == 1314:
+            pytest.skip("Windows symbolic-link creation privilege unavailable")
+        raise
+
+
+def test_index_rejects_traversal(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     with pytest.raises(ValueError, match="traversal"):
         save_sklearn_index(gallery(), tmp_path / "unsafe" / ".." / "escape", dataset="test")
+
+
+def test_index_rejects_linked_components(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
     outside = tmp_path / "private"
     outside.write_text("preserved")
     directory = tmp_path / "index"
     directory.mkdir()
-    (directory / "id_mapping.csv").symlink_to(outside)
+    symlink_or_skip(directory / "id_mapping.csv", outside)
     with pytest.raises(ValueError, match="link"):
         save_sklearn_index(gallery(), directory, dataset="test")
     assert outside.read_text() == "preserved"
@@ -89,6 +103,6 @@ def test_embedding_path_does_not_follow_directory_link(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     real = tmp_path / "real"
     real.mkdir()
-    (tmp_path / "alias").symlink_to(real, target_is_directory=True)
+    symlink_or_skip(tmp_path / "alias", real, directory=True)
     with pytest.raises(ValueError, match="Links"):
         load_site_embeddings(tmp_path / "alias" / "site.csv", gallery().manifest)

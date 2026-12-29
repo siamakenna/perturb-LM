@@ -487,6 +487,7 @@ def test_hf_backend_offline_loading_masked_pooling_and_batching(
     assert np.array_equal(result, [expected] * 3)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Requires POSIX Bash and symbolic links")
 def test_generated_slurm_script_preserves_quoted_paths_and_dependencies(tmp_path):
     bindir = tmp_path / "bin"
     bindir.mkdir()

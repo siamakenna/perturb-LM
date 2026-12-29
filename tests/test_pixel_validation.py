@@ -62,3 +62,49 @@ def test_shared_retrieval_contract():
     assert mod.visual_scores("few nuclei", a, a[0], a)["descriptor"].argmax() == 0
     with pytest.raises(ValueError):
         mod.visual_scores("arbitrary gene", a, a[0], a)
+
+
+def test_http_range_exact_response_and_redirect():
+    mod = script("research/pixel_validation/obtain.py")
+    redirect = b"HTTP/1.1 302 Found\r\nLocation: https://example.invalid/tiles\r\n\r\n"
+    partial = b"HTTP/2 206\r\nContent-Range: bytes 4-7/8\r\n\r\n"
+    body = b"\x00\r\n\xff"
+    assert mod._range_payload(redirect + partial, body, "4-7") == (body, 4)
+    assert mod._range_payload(partial, body, "-4") == (body, 4)
+    assert mod._range_payload(partial, body, "4-10") == (body, 4)
+
+
+@pytest.mark.parametrize(
+    "headers, body, requested",
+    [
+        (b"HTTP/2 200\r\nContent-Range: bytes 4-7/8\r\n\r\n", b"abcd", "4-7"),
+        (b"HTTP/2 206\r\nContent-Range: bytes 4-7/8\r\n\r\n", b"abc", "4-7"),
+        (b"HTTP/2 206\r\nContent-Range: bytes 4-7/8\r\n\r\n", b"abcde", "4-7"),
+        (b"HTTP/2 206\r\nContent-Range: bytes 4-7/8\r\n\r\n", b"abcd", "4-6"),
+        (b"HTTP/2 206\r\nContent-Range: bytes 4-7/8\r\n\r\n", b"abcd", "-3"),
+        (b"HTTP/2 206\r\nContent-Range: bytes 4-8/8\r\n\r\n", b"abcde", "4-8"),
+        (
+            b"HTTP/2 206\r\nContent-Range: bytes 4-7/8\r\n\r\nHTTP/2 200\r\n\r\n",
+            b"abcd",
+            "4-7",
+        ),
+    ],
+)
+def test_http_range_rejects_wrong_or_incomplete_response(headers, body, requested):
+    mod = script("research/pixel_validation/obtain.py")
+    with pytest.raises(ValueError):
+        mod._range_payload(headers, body, requested)
+
+
+
+def test_range_download_keeps_headers_separate(monkeypatch):
+    mod = script("research/pixel_validation/obtain.py")
+
+    def fake_curl(command):
+        Path(command[command.index("-D") + 1]).write_bytes(
+            b"HTTP/2 206\r\nContent-Range: bytes 4-7/8\r\n\r\n"
+        )
+        return b"abcd"
+
+    monkeypatch.setattr(mod.subprocess, "check_output", fake_curl)
+    assert mod.part("synthetic", "4-7") == (b"abcd", 4)
