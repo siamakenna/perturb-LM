@@ -50,14 +50,19 @@ export default function HomePage() {
               ))}
             </div>
             <h1 className="max-w-4xl text-5xl font-semibold leading-tight tracking-normal text-ink sm:text-6xl">
-              Can language retrieve a matching{" "}
-              <em className="font-display text-teal">Cell Painting profile?</em>
+              Find similar microscopy images{" "}
+              <em className="font-display text-teal">from pixels alone.</em>
             </h1>
             <p className="mt-6 max-w-2xl text-lg leading-8 text-ink/70">
-              Perturb-LM is currently a text-to-morphology benchmark. It
-              validates leakage-aware retrieval over Cell Painting profiles
-              while keeping image-level retrieval as a longer-term direction.
+              Try the image search prototype without treatment labels. Explore
+              language retrieval separately with the Cell Painting benchmark.
             </p>
+            <a
+              className="mr-5 mt-5 inline-block font-semibold text-teal underline underline-offset-4"
+              href="https://siamakenna.github.io/perturb-LM/pilot.html"
+            >
+              Try image search ↗
+            </a>
             <a
               className="mt-5 inline-block font-semibold text-teal underline underline-offset-4"
               href="https://siamakenna.github.io/perturb-LM/#lab"
