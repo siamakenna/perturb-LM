@@ -106,7 +106,7 @@ def build():
     html = html.replace(css, "<style>" + (SITE / "styles.css").read_text() + "</style>")
     dest.mkdir(exist_ok=False)
     for name in (".nojekyll", "404.html", "styles.css", "robots.txt", "sitemap.xml",
-                 "lab.js", "explorer.js"):
+                 "lab.js", "explorer.js", "pilot.html"):
         shutil.copyfile(SITE / name, dest / name)
     with (dest / "index.html").open("x", encoding="utf-8") as output:
         output.write(html)
@@ -122,6 +122,9 @@ class Handler(BaseHTTPRequestHandler):
             mime = "application/json"
         elif self.path in ("/", "/index.html"):
             content, mime = page("live"), "text/html"
+        elif self.path == "/pilot.html":
+            content = (SITE / "pilot.html").read_text(encoding="utf-8")
+            mime = "text/html"
         elif self.path == "/explorer.js":
             content = (SITE / "explorer.js").read_text(encoding="utf-8")
             mime = "text/javascript"
