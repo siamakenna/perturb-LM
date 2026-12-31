@@ -171,7 +171,9 @@ def embedding_retrieval(
     image_ids = id_mapping[id_column].astype(str).tolist()
     if not set(image_ids).issubset(candidates_by_id.index):
         raise ValueError("Index contains IDs absent from the candidate manifest")
-    scores = text_embeddings @ image_embeddings.T
+    # The verified index matrix may contain unnormalized embeddings.
+    # Normalize in memory so the dot product measures cosine similarity.
+    scores = text_embeddings @ normalize_embeddings(image_embeddings).T
     rows: list[dict[str, object]] = []
     for query_index, (_, query) in enumerate(queries.iterrows()):
         order = np.lexsort((image_ids, -scores[query_index]))[:top_k]
