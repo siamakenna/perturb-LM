@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import asdict, dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 import pandas as pd
 
@@ -69,7 +69,19 @@ class DatasetManifest:
         if self.access not in {"public", "restricted"}:
             raise ValueError("access must be public or restricted")
         for value in (self.metadata_path, self.representation_path):
-            if value and (Path(value).is_absolute() or ".." in Path(value).parts or "://" in value):
+            if not value:
+                continue
+            # Manifest validity must not depend on the operating system reading it.
+            posix = PurePosixPath(value)
+            windows = PureWindowsPath(value)
+            if (
+                posix.is_absolute()
+                or windows.drive
+                or windows.root
+                or ".." in posix.parts
+                or ".." in windows.parts
+                or "://" in value
+            ):
                 raise ValueError("Manifest paths must be relative to a caller-supplied local root")
         if not self.metadata_path:
             raise ValueError("metadata_path is required")

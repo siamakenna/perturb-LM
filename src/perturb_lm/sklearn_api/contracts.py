@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass
 import pandas as pd
 
 from perturb_lm.sklearn_api.datasets import present
-from perturb_lm.sklearn_api.splits import SplitSpec, identity_value
+from perturb_lm.sklearn_api.splits import SplitSpec, identity_present, identity_value
 
 
 @dataclass(frozen=True)
@@ -107,7 +107,7 @@ class RelevanceContract:
 
     def identity(self, row: pd.Series) -> str | None:
         values = [row.get(key) for key in self.identity_fields]
-        if not all(present(value) for value in values):
+        if not all(identity_present(value) for value in values):
             return None
         return json.dumps(
             [

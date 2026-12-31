@@ -5,6 +5,7 @@ from __future__ import annotations
 import copy
 import json
 import subprocess
+import sys
 from dataclasses import replace
 
 import numpy as np
@@ -168,6 +169,30 @@ def test_supported_manifest_families(dataset):
 def test_invalid_manifests(changes):
     with pytest.raises(ValueError):
         replace(load_config(CONFIG)[0].dataset, **changes)
+
+
+@pytest.mark.parametrize("field", ["metadata_path", "representation_path"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/private/file.csv",
+        r"\private\file.csv",
+        r"C:\private\file.csv",
+        r"C:private.csv",
+        r"\\server\share\file.csv",
+        r"..\private.csv",
+        r"nested\..\private.csv",
+        "nested/../private.csv",
+        "https://example.invalid/private.csv",
+    ],
+)
+def test_manifest_rejects_nonrelative_paths_on_all_platforms(field, path):
+    manifest = load_config(CONFIG)[0].dataset
+    changes = {field: path}
+    if field == "representation_path":
+        changes["representation_sha256"] = "a" * 64
+    with pytest.raises(ValueError, match="relative"):
+        replace(manifest, **changes)
 
 
 def test_manifest_loading_checksums_permissions_and_records(records, tmp_path):
@@ -414,7 +439,7 @@ def test_invalid_configuration_rejected(tmp_path, mutation):
         load_config(path)
 
 
-def test_slurm_dry_run_arrays_dependencies_resource_flags_and_shell(tmp_path):
+def test_slurm_dry_run_arrays_dependencies_resource_flags(tmp_path):
     jobs = load_config(CONFIG)
     jobs[0] = replace(jobs[0], resources=Resources("gpu_embedding", 8, 1, 32, "01:00:00"))
     plan = build_plan(jobs, {"git_commit": "abc"})
@@ -424,6 +449,15 @@ def test_slurm_dry_run_arrays_dependencies_resource_flags_and_shell(tmp_path):
     assert "--cpus-per-task=8" in commands[0][1]
     assert "--array=0" in commands[0][1]
     assert "--dependency=afterok:${job_0}" in commands[1][1]
+    with pytest.raises(ValueError, match="outside"):
+        slurm_commands(plan, ROOT / "outputs/logs")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Slurm shell syntax requires POSIX Bash")
+def test_slurm_dry_run_shell_syntax(tmp_path):
+    jobs = load_config(CONFIG)
+    jobs[0] = replace(jobs[0], resources=Resources("gpu_embedding", 8, 1, 32, "01:00:00"))
+    plan = build_plan(jobs, {"git_commit": "abc"})
     script = tmp_path / "submit.sh"
     script.write_text(
         slurm_script(plan, tmp_path / "plan.json", tmp_path / "out", tmp_path / "logs")
@@ -431,8 +465,6 @@ def test_slurm_dry_run_arrays_dependencies_resource_flags_and_shell(tmp_path):
     subprocess.run(["bash", "-n", str(script)], check=True)
     for path in (ROOT / "slurm/benchmark_v2").glob("*.sbatch"):
         subprocess.run(["bash", "-n", str(path)], check=True)
-    with pytest.raises(ValueError, match="outside"):
-        slurm_commands(plan, ROOT / "outputs/logs")
 
 
 def test_full_synthetic_worker_resume_corruption_and_manifest(tmp_path):
